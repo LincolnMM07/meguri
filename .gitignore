@@ -6,5 +6,6 @@ dist/
 ingest/cache/
 web/public/data/*.json
 web/public/data/*.geojson
+web/public/data/cells/
 infra/cdk.out/
 cdk.context.json

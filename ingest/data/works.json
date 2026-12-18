@@ -1,10 +1,14 @@
 {
   "works": {
-    "touken-ranbu": { "type": "game", "ja": "刀剣乱舞", "en": "Touken Ranbu", "aliases": ["刀剣乱舞ONLINE", "刀剣乱舞-ONLINE-"] },
-    "onimusha-wots": { "type": "game", "ja": "鬼武者 Way of the Sword", "en": "Onimusha: Way of the Sword", "aliases": ["鬼武者"] }
+    "touken-ranbu": {"type": "game", "ja": "刀剣乱舞", "en": "Touken Ranbu", "aliases": ["刀剣乱舞ONLINE", "刀剣乱舞-ONLINE-"]},
+    "onimusha-wots": {"type": "game", "ja": "鬼武者 Way of the Sword", "en": "Onimusha: Way of the Sword", "aliases": ["鬼武者"]},
+    "eupho": {"type": "anime", "ja": "響け！ユーフォニアム", "en": "Sound! Euphonium", "aliases": ["響け!ユーフォニアム"]}
   },
   "links": [
-    { "work": "touken-ranbu", "place": "Q147286", "url": "https://www.kyohaku.go.jp/jp/exhibitions/special/2026_kitano/", "site": "京都国立博物館（公式）", "placeAliases": ["京都国立博物館", "京博"] },
-    { "work": "onimusha-wots", "place": "Q1391664", "url": "https://ja.kyoto.travel/event/single.php?event_id=15433", "site": "京都観光Navi（京都市観光協会）" }
+    {"work": "touken-ranbu", "place": "Q147286", "url": "https://www.kyohaku.go.jp/jp/exhibitions/special/2026_kitano/", "site": "京都国立博物館（公式）", "placeAliases": ["京都国立博物館", "京博"]},
+    {"work": "onimusha-wots", "place": "Q1391664", "url": "https://ja.kyoto.travel/event/single.php?event_id=15433", "site": "京都観光Navi（京都市観光協会）"},
+    {"work": "eupho", "place": "Q11449501", "url": "https://www.keihan.co.jp/euphonium/", "site": "京阪電車（公式）：舞台探訪MAP＆デジタルスタンプラリー"},
+    {"work": "eupho", "place": "Q11608139", "url": "https://www.keihan.co.jp/euphonium/", "site": "京阪電車（公式）：舞台探訪MAP＆デジタルスタンプラリー"},
+    {"work": "eupho", "place": "Q135038313", "url": "https://www.keihan.co.jp/euphonium/", "site": "京阪電車（公式）：舞台探訪MAP＆デジタルスタンプラリー", "placeAliases": ["大吉山"]}
   ]
 }

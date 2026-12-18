@@ -11,7 +11,7 @@
  *
  * 使い方：npm run works --workspace=ingest
  */
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CACHE } from "./fetch-shared.js";
@@ -19,6 +19,8 @@ import { CACHE } from "./fetch-shared.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WORKS_FILE = join(HERE, "..", "data", "works.json");
 export const VERIFIED_FILE = join(CACHE, "works_verified.json");
+/** 倉庫に入っているスポットの ID と名前（load.ts が書き出す） */
+export const PLACES_INDEX = join(CACHE, "places_index.json");
 const UA = "MeguriBot/0.1 (portfolio project; checks that official pages mention a place)";
 const WINDOW = 400;
 
@@ -71,9 +73,8 @@ const siteOf = (u: string) => new URL(u).hostname.replace(/^www\./, "");
 
 async function main() {
   const data = JSON.parse(readFileSync(WORKS_FILE, "utf-8")) as WorksFile;
-  const spots = JSON.parse(readFileSync(join(HERE, "..", "..", "web", "public", "data", "spots.geojson"), "utf-8")) as
-    { features: Array<{ properties: { id: string; name_ja: string } }> };
-  const placeName = new Map(spots.features.map((f) => [f.properties.id, f.properties.name_ja]));
+  if (!existsSync(PLACES_INDEX)) throw new Error(`${PLACES_INDEX} がありません。先に npm run load -w ingest を流してください`);
+  const placeName = new Map(Object.entries(JSON.parse(readFileSync(PLACES_INDEX, "utf-8")) as Record<string, string>));
 
   const out: Verified = { checkedAt: new Date().toISOString(), links: [] };
   const pages = new Map<string, { text: string; finalUrl: string } | Error>();

@@ -1,68 +1,157 @@
 /**
  * 仕入れ（夜の処理の 1〜2 にあたる部分。今はPCで手動で流す）
  *
- *  1. OpenStreetMap（Overpass API）から、範囲内で Wikidata の ID が付いた寺社・名所を取る
- *  2. Wikidata（wbgetentities）から、その事実（成立年・創設者・文化財など）を取る
- *  3. 事実に出てくる項目（例：「国宝」）の日英の名前を取る
- *  4. Wikipedia の版の番号を取る（変わったら作り直すため）
+ *  1. OpenStreetMap（Overpass API）から、県の中で Wikidata の ID が付いた寺社・名所を取る
+ *     県を小さな四角（タイル）に分けて、1つずつ間をあけて問い合わせる（まとめて聞くと断られる）
+ *  2. 出発地点の駅の位置を、OpenStreetMap から名前で引く
+ *  3. Wikidata（wbgetentities）から、その事実（成立年・創設者・文化財など）を取る
+ *  4. 事実に出てくる項目（例：「国宝」）の日英の名前を取る
+ *  5. Wikipedia の版の番号を取る（変わったら作り直すため）
  *
- * 取ったものは ingest/cache/ にそのまま保存する。もう一度流しても、キャッシュがあれば外に取りに行かない
- * （--refresh で取り直す）。Wikidata の SPARQL は障害で止まりやすいので使わない。
+ * 途中で止まっても、続きから取れる：タイルは1つずつ、Wikidata・Wikipedia は ID ごとに
+ * ingest/cache/ に貯めていき、もう持っているものは取りに行かない（--refresh で取り直す）。
+ * Wikidata の SPARQL は障害で止まりやすいので使わない。
+ *
+ * 使い方：npm run fetch -w ingest [-- 地域 ...]（省略すると ACTIVE_AREAS のすべて）
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AREAS, DEFAULT_AREA } from "./area.js";
+import { ACTIVE_AREAS, AREAS, insidePolygon, tilesOf, tileTouches, type AreaId, type Geo } from "./area.js";
 import { CACHE, PROPS } from "./fetch-shared.js";
 
-
-const UA = "Meguri/0.1 (portfolio prototype)";
+const UA = "Meguri/0.2 (portfolio prototype; small batched requests)";
 const REFRESH = process.argv.includes("--refresh");
+const OVERPASS_GAP_MS = 4000;
+const WIKI_GAP_MS = 1000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Overpass の公開サーバー。いちばん上が本家。混んでいて断られたら、次のサーバーで聞き直す
+ * （どれも同じ OpenStreetMap のデータを配っている公開ミラー）
+ */
+const OVERPASS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+];
+let overpassIdx = 0;
+async function overpass(query: string, rounds = 3): Promise<{ elements: OsmElement[]; remark?: string }> {
+  for (let attempt = 1; attempt <= OVERPASS.length * rounds; attempt++) {
+    const url = OVERPASS[overpassIdx % OVERPASS.length];
+    try {
+      const res = await fetch(url, { method: "POST", body: new URLSearchParams({ data: query }), headers: { "User-Agent": UA }, signal: AbortSignal.timeout(180_000) });
+      if (res.ok) {
+        const data = (await res.json()) as { elements: OsmElement[]; remark?: string };
+        // 時間切れなどで途中までしか返ってこないことがある。そのときは使わない
+        if (data.remark && /error|timed out|runtime/i.test(data.remark)) throw new Error(data.remark);
+        return data;
+      }
+      if (res.status !== 429 && res.status < 500) throw new Error(`${res.status} ${(await res.text()).slice(0, 200)}`);
+      console.log(`  ${new URL(url).hostname}：${res.status}。次のサーバーで聞き直します`);
+    } catch (e) {
+      console.log(`  ${new URL(url).hostname}：${(e as Error).message.slice(0, 120)}。次のサーバーで聞き直します`);
+    }
+    overpassIdx++;
+    await sleep(attempt % OVERPASS.length === 0 ? 30_000 : OVERPASS_GAP_MS);
+  }
+  throw new Error("Overpass のどのサーバーからも取得できませんでした");
+}
+
 async function http(url: string, init: RequestInit = {}): Promise<unknown> {
-  for (let attempt = 1; attempt <= 5; attempt++) {
-    const res = await fetch(url, { ...init, headers: { "User-Agent": UA, ...(init.headers ?? {}) } });
-    if (res.ok) return res.json();
-    if (res.status === 429 || res.status >= 500) {
-      const wait = Number(res.headers.get("retry-after")) * 1000 || 10_000 * attempt;
-      console.log(`  ${res.status}。${wait / 1000}秒待ってやり直します（${attempt}/5）`);
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(url, { ...init, headers: { "User-Agent": UA, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(180_000) });
+    } catch (e) {
+      console.log(`  通信エラー（${(e as Error).message}）。${15 * attempt}秒待ってやり直します（${attempt}/6）`);
+      await sleep(15_000 * attempt);
+      continue;
+    }
+    if (res.ok) {
+      const data = (await res.json()) as { error?: { code?: string } };
+      // Wikidata は混んでいると 200 のまま「maxlag」を返すことがある。そのときは待つ
+      // （maxlag は書き込みをする bot 向けの合図。ここは読むだけなので付けていないが、念のため）
+      if (data?.error?.code === "maxlag") {
+        console.log(`  Wikidata が混んでいます。${5 * attempt}秒待ちます（${attempt}/6）`);
+        await sleep(5000 * attempt);
+        continue;
+      }
+      return data;
+    }
+    if (res.status === 429 || res.status === 504 || res.status >= 500) {
+      const wait = Number(res.headers.get("retry-after")) * 1000 || 20_000 * attempt;
+      console.log(`  ${res.status}。${wait / 1000}秒待ってやり直します（${attempt}/6）`);
       await sleep(wait);
       continue;
     }
-    throw new Error(`${res.status} ${url}\n${(await res.text()).slice(0, 300)}`);
+    throw new Error(`${res.status} ${url.slice(0, 200)}\n${(await res.text()).slice(0, 300)}`);
   }
-  throw new Error(`取得できませんでした: ${url}`);
+  throw new Error(`取得できませんでした: ${url.slice(0, 200)}`);
 }
 
-async function cached<T>(name: string, get: () => Promise<T>): Promise<T> {
-  const file = join(CACHE, name);
-  if (!REFRESH && existsSync(file)) return JSON.parse(readFileSync(file, "utf-8")) as T;
-  const data = await get();
-  writeFileSync(file, JSON.stringify(data));
-  return data;
-}
-
+const readJson = <T>(file: string, fallback: T): T => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf-8")) as T) : fallback);
 const chunks = <T>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
-type OsmElement = { type: string; id: number; lat?: number; lon?: number; center?: { lat: number; lon: number }; tags: Record<string, string> };
-type Entity = {
+/** ID ごとに貯める入れ物。1回取るたびにファイルに書くので、止まっても取った分は残る */
+function store<V>(name: string) {
+  const file = join(CACHE, name);
+  const data: Record<string, V> = REFRESH ? {} : readJson(file, {});
+  return {
+    data,
+    missing: (ids: string[]) => ids.filter((id) => !(id in data)),
+    save: () => writeFileSync(file, JSON.stringify(data)),
+  };
+}
+
+/**
+ * 県の境界を OpenStreetMap の地名検索（Nominatim）から1回だけ取って、保存しておく。
+ * 取ったものが本当にその県か（ISO のコード）を確かめてから使う
+ */
+async function prefBoundary(areaId: string, nameJa: string, iso: string): Promise<Geo> {
+  const file = join(CACHE, `boundary_${areaId}.json`);
+  if (existsSync(file)) return readJson(file, null as unknown as Geo);
+  const data = (await http(`https://nominatim.openstreetmap.org/search?${new URLSearchParams({
+    q: nameJa, format: "json", polygon_geojson: "1", polygon_threshold: "0.0005", limit: "1", addressdetails: "1", "accept-language": "ja",
+  })}`)) as Array<{ geojson: Geo; address?: Record<string, string>; class?: string; display_name: string }>;
+  const hit = data[0];
+  if (!hit || hit.class !== "boundary" || hit.address?.["ISO3166-2-lvl4"] !== iso || !/Polygon/.test(hit.geojson.type)) {
+    throw new Error(`${nameJa} の境界が取れませんでした（${hit?.display_name ?? "なし"}、${hit?.address?.["ISO3166-2-lvl4"] ?? "?"}）`);
+  }
+  writeFileSync(file, JSON.stringify(hit.geojson));
+  return hit.geojson;
+}
+export type OsmElement = { type: string; id: number; lat?: number; lon?: number; center?: { lat: number; lon: number }; tags: Record<string, string> };
+type Claim = { mainsnak: { snaktype: string; datavalue?: { value: unknown } }; references?: unknown[]; rank: string };
+export type Entity = {
   id: string;
   lastrevid: number;
   labels?: Record<string, { value: string }>;
   sitelinks?: Record<string, { title: string }>;
-  claims?: Record<string, Array<{ mainsnak: { snaktype: string; datavalue?: { value: unknown } }; references?: unknown[]; rank: string }>>;
+  claims?: Record<string, Claim[]>;
 };
+/** 使う部分だけを残す（全部持つと、県全体で何十MBにもなるため） */
+const KEEP_CLAIMS = ["P31", "P625", ...Object.keys(PROPS)];
+function slim(e: Entity & { missing?: string }): Entity | null {
+  if (e.missing !== undefined) return null;
+  const claims: Record<string, Claim[]> = {};
+  for (const p of KEEP_CLAIMS) {
+    if (e.claims?.[p]) claims[p] = e.claims[p].map((c) => ({ mainsnak: c.mainsnak, rank: c.rank, references: c.references?.length ? [1] : undefined }));
+  }
+  const sitelinks: Record<string, { title: string }> = {};
+  for (const k of ["jawiki", "enwiki"]) if (e.sitelinks?.[k]) sitelinks[k] = { title: e.sitelinks[k].title };
+  return { id: e.id, lastrevid: e.lastrevid, labels: e.labels, sitelinks, claims };
+}
 
-async function main() {
-  mkdirSync(CACHE, { recursive: true });
-  const area = AREAS[DEFAULT_AREA];
-  const bbox = `${area.south},${area.west},${area.north},${area.east}`;
-
-  // 1. OSM
-  console.log(`1. OpenStreetMap から ${area.name_ja} の寺社・名所を取得`);
-  const osm = await cached<{ elements: OsmElement[] }>(`osm_${DEFAULT_AREA}.json`, async () => {
-    const q = `[out:json][timeout:90];
+type Box = { id: string; south: number; west: number; north: number; east: number };
+/**
+ * 1つの四角の名所を取る。名所が多くて重い四角（京都市の中心など）は、何度も断られたら4つに分けて聞き直す。
+ * 分けた四角も1つずつ保存するので、途中で止まっても続きから取れる
+ */
+async function tileElements(t: Box, depth: number): Promise<OsmElement[]> {
+  const file = join(CACHE, "osm_parts", `${t.id}.json`);
+  if (depth > 0 && !REFRESH && existsSync(file)) return readJson(file, { elements: [] as OsmElement[] }).elements;
+  const bbox = `${t.south},${t.west},${t.north},${t.east}`;
+  const q = `[out:json][timeout:120];
 (
   nwr["amenity"="place_of_worship"]["wikidata"](${bbox});
   nwr["historic"]["wikidata"](${bbox});
@@ -70,41 +159,113 @@ async function main() {
   nwr["leisure"="garden"]["wikidata"](${bbox});
 );
 out center tags;`;
-    return http("https://overpass-api.de/api/interpreter", {
-      method: "POST",
-      body: new URLSearchParams({ data: q }),
-    }) as Promise<{ elements: OsmElement[] }>;
-  });
-  const qids = [...new Set(osm.elements.map((e) => e.tags.wikidata).filter((q) => /^Q\d+$/.test(q ?? "")))];
-  console.log(`   ${osm.elements.length} 件（Wikidata の ID は ${qids.length} 件）`);
-
-  // 2. Wikidata の事実
-  console.log("2. Wikidata から事実を取得");
-  const entities: Record<string, Entity> = {};
-  for (const [i, part] of chunks(qids, 50).entries()) {
-    const data = (await cached(`wd_entities_${DEFAULT_AREA}_${i}.json`, () =>
-      http(`https://www.wikidata.org/w/api.php?${new URLSearchParams({
-        action: "wbgetentities", ids: part.join("|"), props: "claims|labels|sitelinks|info",
-        languages: "ja|en", sitefilter: "jawiki|enwiki", format: "json",
-      })}`).then(async (d) => { await sleep(1000); return d; }),
-    )) as { entities: Record<string, Entity> };
-    Object.assign(entities, data.entities);
-  }
-  // 全言語の Wikipedia の数（人気の目安）は sitelinks を絞らずに数える必要があるので、数だけ別に取る
-  const siteCounts: Record<string, number> = {};
-  for (const [i, part] of chunks(qids, 50).entries()) {
-    const data = (await cached(`wd_sitelinks_${DEFAULT_AREA}_${i}.json`, () =>
-      http(`https://www.wikidata.org/w/api.php?${new URLSearchParams({
-        action: "wbgetentities", ids: part.join("|"), props: "sitelinks", format: "json",
-      })}`).then(async (d) => { await sleep(1000); return d; }),
-    )) as { entities: Record<string, { sitelinks?: Record<string, unknown> }> };
-    for (const [q, e] of Object.entries(data.entities)) {
-      siteCounts[q] = Object.keys(e.sitelinks ?? {}).filter((k) => k.endsWith("wiki") && k !== "commonswiki").length;
+  try {
+    const els = (await overpass(q, depth >= 2 ? 4 : 2)).elements;
+    if (depth > 0) { mkdirSync(join(CACHE, "osm_parts"), { recursive: true }); writeFileSync(file, JSON.stringify({ elements: els })); }
+    return els;
+  } catch (e) {
+    if (depth >= 2) throw e;
+    console.log(`  四角 ${t.id} は重いので、4つに分けて聞き直します`);
+    const midLat = Math.round(((t.south + t.north) / 2) * 1000) / 1000, midLon = Math.round(((t.west + t.east) / 2) * 1000) / 1000;
+    const parts: Box[] = [
+      { id: `${t.id}-a`, south: t.south, west: t.west, north: midLat, east: midLon },
+      { id: `${t.id}-b`, south: t.south, west: midLon, north: midLat, east: t.east },
+      { id: `${t.id}-c`, south: midLat, west: t.west, north: t.north, east: midLon },
+      { id: `${t.id}-d`, south: midLat, west: midLon, north: t.north, east: t.east },
+    ];
+    const out = new Map<string, OsmElement>();
+    for (const p of parts) {
+      await sleep(OVERPASS_GAP_MS);
+      for (const el of await tileElements(p, depth + 1)) out.set(`${el.type}/${el.id}`, el);
     }
+    return [...out.values()];
+  }
+}
+
+async function fetchArea(areaId: AreaId) {
+  const area = AREAS[areaId];
+  const t0 = Date.now();
+  const stats: Record<string, number> = {};
+  // 県の境界（形）。Overpass で境界ごと絞ると重くて断られやすいので、四角で取ってから手元で内側だけを残す
+  const boundary = await prefBoundary(areaId, area.name_ja, area.iso);
+  const inside = (e: OsmElement) => {
+    const lat = e.lat ?? e.center?.lat, lon = e.lon ?? e.center?.lon;
+    return lat != null && lon != null && insidePolygon(boundary, lon, lat);
+  };
+
+  // 1. OSM：タイルごと
+  const allTiles = tilesOf(area);
+  const tiles = allTiles.filter((t) => tileTouches(boundary, t));
+  console.log(`1. OpenStreetMap から ${area.name_ja} の寺社・名所を取得（${tiles.length} タイル。県に掛からない ${allTiles.length - tiles.length} タイルは飛ばす）`);
+  const tileDir = join(CACHE, `osm_${areaId}`);
+  mkdirSync(tileDir, { recursive: true });
+  const elements = new Map<string, OsmElement>();
+  let fetchedTiles = 0;
+  for (const [i, t] of tiles.entries()) {
+    const file = join(tileDir, `${t.id}.json`);
+    let data: { elements: OsmElement[] };
+    if (!REFRESH && existsSync(file)) data = readJson(file, { elements: [] });
+    else {
+      if (fetchedTiles++ > 0) await sleep(OVERPASS_GAP_MS);
+      data = { elements: await tileElements(t, 0) };
+      writeFileSync(file, JSON.stringify({ elements: data.elements }));
+      console.log(`   タイル ${i + 1}/${tiles.length}（${t.id}）：${data.elements.length} 件`);
+    }
+    for (const e of data.elements) if (inside(e)) elements.set(`${e.type}/${e.id}`, e);
+  }
+  const osm = [...elements.values()];
+  const qids = [...new Set(osm.map((e) => e.tags.wikidata).filter((q) => /^Q\d+$/.test(q ?? "")))].sort();
+  console.log(`   ${area.name_ja}の中は合計 ${osm.length} 件（Wikidata の ID は ${qids.length} 件）`);
+  stats.osmElements = osm.length; stats.qids = qids.length;
+
+  // 2. 出発地点の駅（Wikidata の駅の項目の座標。名前が合っていて、県の中にあることを確かめる）
+  console.log("2. 出発地点の駅の位置を取得");
+  const startsFile = join(CACHE, `starts_${areaId}.json`);
+  type Found = Record<string, { lat: number; lon: number }>;
+  let starts = REFRESH ? null : readJson<Found | null>(startsFile, null);
+  const stIds = area.starts.map((s) => s.wikidata);
+  if (!starts || stIds.some((q) => !(q in starts!))) {
+    const data = (await http(`https://www.wikidata.org/w/api.php?${new URLSearchParams({
+      action: "wbgetentities", ids: stIds.join("|"), props: "claims|labels", languages: "ja", format: "json",
+    })}`)) as { entities: Record<string, Entity> };
+    starts = {};
+    for (const s of area.starts) {
+      const e = data.entities[s.wikidata];
+      const label = e?.labels?.ja?.value;
+      const c = e?.claims?.P625?.find((x) => x.rank !== "deprecated")?.mainsnak.datavalue?.value as { latitude: number; longitude: number } | undefined;
+      if (label !== s.wikidataLabel) throw new Error(`駅 ${s.wikidata} の名前が「${label}」で、「${s.wikidataLabel}」ではありません。area.ts を直してください`);
+      if (!c) throw new Error(`駅「${label}」（${s.wikidata}）に座標がありません`);
+      if (!insidePolygon(boundary, c.longitude, c.latitude)) throw new Error(`駅「${label}」が ${area.name_ja} の外にあります`);
+      starts[s.wikidata] = { lat: Math.round(c.latitude * 1e5) / 1e5, lon: Math.round(c.longitude * 1e5) / 1e5 };
+      console.log(`   ${label}：${starts[s.wikidata].lat}, ${starts[s.wikidata].lon}`);
+    }
+    writeFileSync(startsFile, JSON.stringify(starts, null, 2));
   }
 
-  // 3. 事実に出てくる項目の日英の名前
-  console.log("3. 項目の日英の名前を取得");
+  // 3. Wikidata の事実（全言語の Wikipedia の数＝人気の目安 も、ここで数える）
+  const ent = store<Entity | null>(`wd_entities_${areaId}.json`);
+  const siteCounts = store<number>(`wd_sitecounts_${areaId}.json`);
+  const todo = ent.missing(qids);
+  console.log(`3. Wikidata から事実を取得（あと ${todo.length} / ${qids.length} 件）`);
+  for (const [i, part] of chunks(todo, 50).entries()) {
+    const data = (await http(`https://www.wikidata.org/w/api.php?${new URLSearchParams({
+      action: "wbgetentities", ids: part.join("|"), props: "claims|labels|sitelinks|info",
+      languages: "ja|en", format: "json",
+    })}`)) as { entities: Record<string, Entity & { missing?: string }> };
+    for (const q of part) {
+      const e = data.entities[q];
+      ent.data[q] = e ? slim(e) : null;
+      siteCounts.data[q] = Object.keys(e?.sitelinks ?? {}).filter((k) => k.endsWith("wiki") && k !== "commonswiki").length;
+    }
+    ent.save(); siteCounts.save();
+    if ((i + 1) % 10 === 0) console.log(`   ${Math.min((i + 1) * 50, todo.length)} / ${todo.length}`);
+    await sleep(WIKI_GAP_MS);
+  }
+  const entities: Record<string, Entity> = {};
+  for (const q of qids) if (ent.data[q]) entities[q] = ent.data[q]!;
+
+  // 4. 事実に出てくる項目の日英の名前
+  // 英語版 Wikipedia に記事があるかも一緒に取る（記事がない項目の英語名は質が低いことがあるので、英語の文には使わない）
   const refQids = new Set<string>();
   for (const e of Object.values(entities)) {
     for (const p of Object.keys(PROPS)) {
@@ -114,37 +275,66 @@ out center tags;`;
       }
     }
   }
-  // 英語版 Wikipedia に記事があるかも一緒に取る（記事がない項目の英語名は質が低いことがあるので、英語の文には使わない）
-  const labels: Record<string, { ja?: string; en?: string; enwiki?: boolean }> = {};
-  for (const [i, part] of chunks([...refQids].sort(), 50).entries()) {
-    const data = (await cached(`wd_labels2_${DEFAULT_AREA}_${i}.json`, () =>
-      http(`https://www.wikidata.org/w/api.php?${new URLSearchParams({
-        action: "wbgetentities", ids: part.join("|"), props: "labels|sitelinks", languages: "ja|en",
-        sitefilter: "enwiki", format: "json",
-      })}`).then(async (d) => { await sleep(1000); return d; }),
-    )) as { entities: Record<string, Entity> };
-    for (const [q, e] of Object.entries(data.entities)) {
-      labels[q] = { ja: e.labels?.ja?.value, en: e.labels?.en?.value, enwiki: Boolean(e.sitelinks?.enwiki) };
+  const labels = store<{ ja?: string; en?: string; enwiki?: boolean }>(`wd_labels_${areaId}.json`);
+  const todoL = labels.missing([...refQids].sort());
+  console.log(`4. 項目の日英の名前を取得（あと ${todoL.length} / ${refQids.size} 件）`);
+  for (const part of chunks(todoL, 50)) {
+    const data = (await http(`https://www.wikidata.org/w/api.php?${new URLSearchParams({
+      action: "wbgetentities", ids: part.join("|"), props: "labels|sitelinks", languages: "ja|en",
+      sitefilter: "enwiki", format: "json",
+    })}`)) as { entities: Record<string, Entity> };
+    for (const q of part) {
+      const e = data.entities[q];
+      labels.data[q] = { ja: e?.labels?.ja?.value, en: e?.labels?.en?.value, enwiki: Boolean(e?.sitelinks?.enwiki) };
     }
+    labels.save();
+    await sleep(WIKI_GAP_MS);
   }
 
-  // 4. Wikipedia の版の番号
-  console.log("4. Wikipedia の版の番号を取得");
+  // 5. Wikipedia の版の番号
   const revisions: Record<string, number> = {};
   for (const lang of ["ja", "en"] as const) {
-    const titles = Object.values(entities).map((e) => e.sitelinks?.[`${lang}wiki`]?.title).filter(Boolean) as string[];
-    for (const [i, part] of chunks(titles, 50).entries()) {
-      const data = (await cached(`wp_${lang}_${DEFAULT_AREA}_${i}.json`, () =>
-        http(`https://${lang}.wikipedia.org/w/api.php?${new URLSearchParams({
-          action: "query", prop: "info", titles: part.join("|"), format: "json", formatversion: "2",
-        })}`).then(async (d) => { await sleep(1000); return d; }),
-      )) as { query: { pages: Array<{ title: string; lastrevid?: number }>; normalized?: Array<{ from: string; to: string }> } };
-      for (const p of data.query.pages) if (p.lastrevid) revisions[`${lang}:${p.title}`] = p.lastrevid;
+    const revs = store<number | null>(`wp_${lang}_${areaId}.json`);
+    const titles = [...new Set(Object.values(entities).map((e) => e.sitelinks?.[`${lang}wiki`]?.title).filter(Boolean) as string[])].sort();
+    const todoT = revs.missing(titles);
+    console.log(`5. Wikipedia（${lang}）の版の番号を取得（あと ${todoT.length} / ${titles.length} 件）`);
+    for (const part of chunks(todoT, 50)) {
+      const data = (await http(`https://${lang}.wikipedia.org/w/api.php?${new URLSearchParams({
+        action: "query", prop: "info", titles: part.join("|"), format: "json", formatversion: "2",
+      })}`)) as { query: { pages: Array<{ title: string; lastrevid?: number }>; normalized?: Array<{ from: string; to: string }> } };
+      const byTitle = new Map(data.query.pages.map((p) => [p.title, p.lastrevid ?? null]));
+      for (const n of data.query.normalized ?? []) byTitle.set(n.from, byTitle.get(n.to) ?? null);
+      for (const t of part) revs.data[t] = byTitle.get(t) ?? null;
+      revs.save();
+      await sleep(WIKI_GAP_MS);
     }
+    for (const t of titles) if (revs.data[t]) revisions[`${lang}:${t}`] = revs.data[t]!;
   }
 
-  writeFileSync(join(CACHE, `bundle_${DEFAULT_AREA}.json`), JSON.stringify({ area: DEFAULT_AREA, osm: osm.elements, entities, siteCounts, labels, revisions }));
-  console.log(`完了：${Object.keys(entities).length} 件の事実を ingest/cache/bundle_${DEFAULT_AREA}.json に保存`);
+  const labelsOut: Record<string, { ja?: string; en?: string; enwiki?: boolean }> = {};
+  for (const q of refQids) if (labels.data[q]) labelsOut[q] = labels.data[q];
+  const counts: Record<string, number> = {};
+  for (const q of qids) counts[q] = siteCounts.data[q] ?? 0;
+  const bundleFile = join(CACHE, `bundle_${areaId}.json`);
+  writeFileSync(bundleFile, JSON.stringify({ area: areaId, osm, entities, siteCounts: counts, labels: labelsOut, revisions, starts }));
+  stats.entities = Object.keys(entities).length;
+  stats.seconds = Math.round((Date.now() - t0) / 1000);
+  // かかった時間などを残す（全国に広げられるかの判断に使う）。キャッシュから読んだ分は時間に入らない
+  const statsFile = join(CACHE, `fetch_stats_${areaId}.json`);
+  const prev = readJson<Array<Record<string, unknown>>>(statsFile, []);
+  prev.push({ at: new Date().toISOString(), ...stats, tilesFetchedThisRun: fetchedTiles, wikidataBatchesThisRun: Math.ceil(todo.length / 50) });
+  writeFileSync(statsFile, JSON.stringify(prev, null, 2));
+  console.log(`完了：${stats.entities} 件の事実を ${bundleFile} に保存（この回 ${stats.seconds} 秒）`);
+}
+
+async function main() {
+  mkdirSync(CACHE, { recursive: true });
+  const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+  const areas = (args.length ? args : ACTIVE_AREAS) as AreaId[];
+  for (const a of areas) {
+    if (!(a in AREAS)) throw new Error(`知らない地域です：${a}`);
+    await fetchArea(a);
+  }
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
