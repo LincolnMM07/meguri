@@ -16,10 +16,12 @@ export type LatLon = { lat: number; lon: number };
 export type Candidate = LatLon & {
   id: string; name_ja: string; name_en: string | null; kind: Kind;
   popularity: number; founded: number | null; heritage: boolean;
+  tags?: string[];           // 事実から決まるテーマ（時代・国宝・霊場など）。TAG_THEMES のキー
 };
 export type RouteRequest = {
   start: LatLon; minutes: number; pace: Pace;
   kinds: Kind[] | null;      // テーマに合う種類（null ならすべて）
+  tag?: string | null;       // 事実から決まるテーマ。指定があれば、そのタグを持つスポットだけを使う
   historyBoost: boolean;     // 「歴史」のテーマなら、年や文化財の事実があるスポットを上げる
   avoidCrowds: boolean;
 };
@@ -80,7 +82,7 @@ export function buildRoute(cands: Candidate[], req: RouteRequest, variant: Varia
   const score = new Map(cands.map((c) => [c.id, scoreOf(c, req, variant, maxPop) * (penalty.get(c.id) ?? 1)]));
   // 計算を軽くするため、点数の高い60件までに絞る
   // テーマがあるときは、テーマに合うスポットだけを使う。足りなくても、関係のないスポットで埋めない
-  const base = req.kinds ? cands.filter((c) => req.kinds!.includes(c.kind)) : cands;
+  const base = cands.filter((c) => (!req.kinds || req.kinds.includes(c.kind)) && (!req.tag || (c.tags ?? []).includes(req.tag)));
   const pool = [...base].filter((c) => (score.get(c.id) ?? 0) > 0.05)
     .sort((a, b) => (score.get(b.id)! - score.get(a.id)!)).slice(0, 60);
 
@@ -173,6 +175,36 @@ export function planRoutes(cands: Candidate[], req: RouteRequest, walk: WalkTime
   const relaxedPenalty = new Map([...usedPenalty(classic, 0.6), ...usedPenalty(hidden, 0.8)]);
   const relaxed = buildRoute(cands, req, "relaxed", walk, relaxedPenalty);
   return [classic, hidden, relaxed].filter((r): r is Route => r !== null);
+}
+
+/**
+ * 事実（Wikidata）から決まるテーマ。どれも、東山で4か所以上あることを数えて確かめたものだけ。
+ * 名前は画面にも出すので、ここで日英を持つ。
+ */
+export const TAG_THEMES = {
+  era_heian: { ja: "平安時代までに建てられた場所", en: "Founded by the Heian period" },
+  era_medieval: { ja: "鎌倉・室町時代に建てられた場所", en: "Founded in the Kamakura–Muromachi periods" },
+  era_edo: { ja: "安土桃山・江戸時代に建てられた場所", en: "Founded in the Azuchi-Momoyama–Edo periods" },
+  era_modern: { ja: "明治より後に建てられた場所", en: "Founded in the Meiji era or later" },
+  kokuho: { ja: "国宝・重要文化財のある場所", en: "Places with National Treasures or Important Cultural Properties" },
+  reijo: { ja: "霊場・札所めぐり", en: "Pilgrimage temples and shrines" },
+  amida: { ja: "阿弥陀如来をまつるお寺", en: "Temples enshrining Amida Buddha" },
+} as const;
+export type TagTheme = keyof typeof TAG_THEMES;
+export const isTagTheme = (s: string): s is TagTheme => Object.hasOwn(TAG_THEMES, s);
+
+const KOKUHO_QIDS = new Set(["Q1139795", "Q1188622"]); // 国宝、重要文化財
+const AMIDA = "阿弥陀如来";
+/** スポットの事実から、当てはまるテーマを決める（AIは使わない） */
+export function tagsOf(f: { founded: number | null; heritage: string[]; partOf: string[]; deity: string[] }): TagTheme[] {
+  const tags: TagTheme[] = [];
+  if (f.founded != null) {
+    tags.push(f.founded < 1185 ? "era_heian" : f.founded < 1573 ? "era_medieval" : f.founded < 1868 ? "era_edo" : "era_modern");
+  }
+  if (f.heritage.some((q) => KOKUHO_QIDS.has(q))) tags.push("kokuho");
+  if (f.partOf.some((l) => /霊場|札所|三十三|巡拝|順拝|二十五|七福神/.test(l))) tags.push("reijo");
+  if (f.deity.includes(AMIDA)) tags.push("amida");
+  return tags;
 }
 
 /** テーマの言葉から種類を決める（AIは使わない。キーワードで判定） */

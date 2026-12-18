@@ -1,6 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { haversineM, parseTheme, planRoutes, twoOpt, straightLineWalk, type Candidate } from "./route.js";
+import { haversineM, parseTheme, planRoutes, tagsOf, twoOpt, straightLineWalk, type Candidate } from "./route.js";
+
+test("事実からテーマを決める（時代・国宝・霊場・阿弥陀）", () => {
+  assert.deepEqual(tagsOf({ founded: 798, heritage: ["Q1139795"], partOf: ["西国三十三箇所"], deity: ["千手観音"] }), ["era_heian", "kokuho", "reijo"]);
+  assert.deepEqual(tagsOf({ founded: 1606, heritage: ["Q11579194"], partOf: ["京都五山"], deity: ["阿弥陀如来"] }), ["era_edo", "amida"]);
+  assert.deepEqual(tagsOf({ founded: null, heritage: [], partOf: [], deity: [] }), []);
+});
+
+test("事実のテーマでは、そのタグを持つスポットだけを使う", () => {
+  const tagged = [
+    c("T1", 35.0040, 135.7790, { tags: ["kokuho"] }), c("T2", 35.0050, 135.7800, { tags: ["kokuho"] }),
+    c("N1", 35.0038, 135.7786, { popularity: 999 }), c("N2", 35.0045, 135.7795, { popularity: 999 }),
+  ];
+  const routes = planRoutes(tagged, { start, minutes: 240, pace: "normal", kinds: null, tag: "kokuho", historyBoost: false, avoidCrowds: false });
+  assert.ok(routes.length > 0);
+  for (const r of routes) for (const s of r.stops) assert.match(s.id, /^T/);
+});
 
 const start = { lat: 35.0037, lon: 135.7785 }; // 八坂神社のあたり
 const c = (id: string, lat: number, lon: number, extra: Partial<Candidate> = {}): Candidate => ({

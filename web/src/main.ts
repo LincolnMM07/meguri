@@ -249,13 +249,29 @@ async function doReport(placeId: string) {
 // ---- ルート ----
 const form = { theme: "", minutes: 180, pace: "normal", avoidCrowds: false };
 /** 選べるテーマ（データで実際に対応できるものだけ）。value は API が読み取る言葉 */
-const THEMES: Array<{ value: string; label: Key }> = [
-  { value: "", label: "theme_any" },
-  { value: "神社", label: "theme_shrine" },
-  { value: "お寺", label: "theme_temple" },
-  { value: "歴史", label: "theme_history" },
-  { value: "美術館", label: "theme_museum" },
+/** 「tag:」で始まる値は、事実（Wikidata）から決まるテーマ（API の TAG_THEMES） */
+const THEME_GROUPS: Array<{ group: Key | null; items: Array<{ value: string; label: Key }> }> = [
+  { group: null, items: [{ value: "", label: "theme_any" }] },
+  { group: "themeGroup_kind", items: [
+    { value: "神社", label: "theme_shrine" },
+    { value: "お寺", label: "theme_temple" },
+    { value: "美術館", label: "theme_museum" },
+  ] },
+  { group: "themeGroup_history", items: [
+    { value: "歴史", label: "theme_history" },
+    { value: "tag:kokuho", label: "theme_kokuho" },
+    { value: "tag:era_heian", label: "theme_era_heian" },
+    { value: "tag:era_medieval", label: "theme_era_medieval" },
+    { value: "tag:era_edo", label: "theme_era_edo" },
+    { value: "tag:era_modern", label: "theme_era_modern" },
+  ] },
+  { group: "themeGroup_faith", items: [
+    { value: "tag:reijo", label: "theme_reijo" },
+    { value: "tag:amida", label: "theme_amida" },
+  ] },
 ];
+const themeOption = (th: { value: string; label: Key }) =>
+  `<option value="${th.value}" ${th.value === form.theme ? "selected" : ""}>${esc(t(th.label))}</option>`;
 
 function renderRoute() {
   const el = $("#panel-route");
@@ -263,8 +279,9 @@ function renderRoute() {
   const r = state.routes[state.activeRoute];
   el.innerHTML = `
     <form id="route-form" class="route-form">
-      <label>${esc(t("theme"))}<select name="theme">${THEMES.map((th) =>
-        `<option value="${th.value}" ${th.value === form.theme ? "selected" : ""}>${esc(t(th.label))}</option>`).join("")}</select></label>
+      <label>${esc(t("theme"))}<select name="theme">${THEME_GROUPS.map((g) => g.group
+        ? `<optgroup label="${esc(t(g.group))}">${g.items.map(themeOption).join("")}</optgroup>`
+        : g.items.map(themeOption).join("")).join("")}</select></label>
       <div class="row">
         <label>${esc(t("time"))}<select name="minutes">${[60, 120, 180, 240, 360].map((m) =>
           `<option value="${m}" ${m === form.minutes ? "selected" : ""}>${m >= 60 ? `${m / 60}${lang === "en" ? "h" : "時間"}` : m}</option>`).join("")}</select></label>

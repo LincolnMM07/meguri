@@ -8,7 +8,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type pg from "pg";
-import { parseTheme, planRoutes, type Candidate, type Kind, type Pace } from "./route.js";
+import { isTagTheme, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace, type TagTheme } from "./route.js";
 
 export type Config = { checkinRadiusM: number };
 
@@ -58,14 +58,17 @@ export function createApp(db: pg.Pool, config: Config) {
     const pace: Pace = PACES.includes(body.pace) ? body.pace : "normal";
     if (!isLat(lat) || !isLon(lon)) return c.json({ error: "出発地点（lat/lon）が正しくありません" }, 400);
     if (!(minutes >= 30 && minutes <= 600)) return c.json({ error: "使える時間は30〜600分で指定してください" }, 400);
-    const theme = parseTheme(String(body.theme ?? "").slice(0, 100));
+    const themeText = String(body.theme ?? "").slice(0, 100);
+    // 「tag:era_heian」のような値は、事実から決まるテーマ。それ以外は言葉から種類を読む
+    const tag = themeText.startsWith("tag:") && isTagTheme(themeText.slice(4)) ? themeText.slice(4) as TagTheme : null;
+    const theme = tag ? { kinds: null, historyBoost: false, unsupported: null } : parseTheme(themeText);
     // 対応していないテーマには、関係のないルートを出さない（はっきり「まだない」と伝える）
     if (theme.unsupported) {
       return c.json({
         routes: [],
         notice: theme.unsupported === "anime"
-          ? { ja: "アニメの聖地めぐりは、まだ準備中です。今使えるテーマ：神社、お寺、歴史・文化財、美術館・博物館", en: "Anime locations are not available yet. Themes you can use now: shrines, temples, history, museums" }
-          : { ja: "このテーマに合うスポットは、まだありません。今使えるテーマ：神社、お寺、歴史・文化財、美術館・博物館", en: "No places match this theme yet. Themes you can use now: shrines, temples, history, museums" },
+          ? { ja: "アニメの聖地めぐりは、まだ準備中です。「テーマ」の一覧から選んでください。", en: "Anime locations are not available yet. Please choose from the theme list." }
+          : { ja: "このテーマに合うスポットは、まだありません。「テーマ」の一覧から選んでください。", en: "No places match this theme yet. Please choose from the theme list." },
         estimate: null,
       });
     }
@@ -78,20 +81,25 @@ export function createApp(db: pg.Pool, config: Config) {
               ST_Y(p.geom::geometry) AS lat, ST_X(p.geom::geometry) AS lon,
               (SELECT min(value::int) FROM facts f WHERE f.place_id=p.id AND f.prop='founded' AND f.status='active') AS founded,
               EXISTS (SELECT 1 FROM facts f WHERE f.place_id=p.id AND f.prop='heritage' AND f.status='active') AS heritage,
-              (SELECT count(*) FROM facts f WHERE f.place_id=p.id AND f.prop='founded' AND f.status='active') AS founded_n
+              (SELECT count(*) FROM facts f WHERE f.place_id=p.id AND f.prop='founded' AND f.status='active') AS founded_n,
+              ARRAY(SELECT value FROM facts f WHERE f.place_id=p.id AND f.prop='heritage' AND f.status='active') AS heritage_q,
+              ARRAY(SELECT coalesce(label_ja,'') FROM facts f WHERE f.place_id=p.id AND f.prop='part_of' AND f.status='active') AS part_of,
+              ARRAY(SELECT coalesce(label_ja,'') FROM facts f WHERE f.place_id=p.id AND f.prop='deity' AND f.status='active') AS deity
        FROM places p
        WHERE p.status='active' AND ST_DWithin(p.geom, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography, $3)`,
       [lon, lat, reachM],
     );
     // スポットから出発するときは、そのスポットを立ち寄り先に入れない（出発地点として、もういるので）
     const startPlaceId = typeof body.startPlaceId === "string" ? body.startPlaceId : null;
-    const cands: Candidate[] = rows.filter((r) => r.id !== startPlaceId).map((r) => ({
-      id: r.id, name_ja: r.name_ja, name_en: r.name_en, kind: r.kind as Kind, popularity: r.popularity,
-      lat: r.lat, lon: r.lon,
-      // 年に諸説あるものは、時代順の並べ替えに使わない
-      founded: Number(r.founded_n) === 1 ? r.founded : null,
-      heritage: r.heritage,
-    }));
+    const cands: Candidate[] = rows.filter((r) => r.id !== startPlaceId).map((r) => {
+      // 年に諸説あるものは、時代順の並べ替えにも時代のテーマにも使わない
+      const founded = Number(r.founded_n) === 1 ? r.founded : null;
+      return {
+        id: r.id, name_ja: r.name_ja, name_en: r.name_en, kind: r.kind as Kind, popularity: r.popularity,
+        lat: r.lat, lon: r.lon, founded, heritage: r.heritage,
+        tags: tagsOf({ founded, heritage: r.heritage_q, partOf: r.part_of, deity: r.deity }),
+      };
+    });
     // 近くに1件もないとき：対応している地域の外にいる。いちばん近いスポットまでの距離を返して、画面で案内する
     if (cands.length === 0) {
       const near = await db.query(
@@ -110,12 +118,14 @@ export function createApp(db: pg.Pool, config: Config) {
       });
     }
 
-    const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: theme.kinds, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds) });
+    const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: theme.kinds, tag, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds) });
     return c.json({
       routes,
-      notice: routes.length === 0 && theme.kinds
+      notice: routes.length === 0 && (theme.kinds || tag)
         ? { ja: "出発地点から歩ける範囲に、このテーマに合うスポットが足りませんでした。出発地点か時間を変えてみてください。", en: "Not enough places for this theme within walking range. Try another start point or more time." }
-        : null,
+        : tag
+          ? { ja: `「${TAG_THEMES[tag].ja}」は、Wikidata の事実（出典つき）から選んでいます。くわしくは各スポットの「事実」を見てください。`, en: `"${TAG_THEMES[tag].en}" is chosen from sourced Wikidata facts. See "Facts" on each place.` }
+          : null,
       estimate: { ja: "歩く時間は直線距離から出した目安です", en: "Walking times are estimates based on straight-line distance" },
     });
   });
