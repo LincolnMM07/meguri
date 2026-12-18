@@ -83,7 +83,9 @@ export function createApp(db: pg.Pool, config: Config) {
        WHERE p.status='active' AND ST_DWithin(p.geom, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography, $3)`,
       [lon, lat, reachM],
     );
-    const cands: Candidate[] = rows.map((r) => ({
+    // スポットから出発するときは、そのスポットを立ち寄り先に入れない（出発地点として、もういるので）
+    const startPlaceId = typeof body.startPlaceId === "string" ? body.startPlaceId : null;
+    const cands: Candidate[] = rows.filter((r) => r.id !== startPlaceId).map((r) => ({
       id: r.id, name_ja: r.name_ja, name_en: r.name_en, kind: r.kind as Kind, popularity: r.popularity,
       lat: r.lat, lon: r.lon,
       // 年に諸説あるものは、時代順の並べ替えに使わない

@@ -35,7 +35,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 export const loadSpots = () => fetch("/data/spots.geojson").then(json<GeoJSON.FeatureCollection<GeoJSON.Point, SpotProps>>);
 export const search = (q: string) =>
   fetch(`/api/search?${new URLSearchParams({ q })}`).then(json<{ results: Array<{ id: string; name_ja: string; name_en: string | null; kind: string; lat: number; lon: number }> }>);
-export const planRoutes = (body: { lat: number; lon: number; minutes: number; pace: string; theme: string; avoidCrowds: boolean }) =>
+export const planRoutes = (body: { lat: number; lon: number; minutes: number; pace: string; theme: string; avoidCrowds: boolean; startPlaceId?: string | null }) =>
   post<{ routes: Route[]; notice: Bilingual | null; estimate: Bilingual | null; outOfArea?: { nearestKm: number }; error?: string }>("/routes", body);
 export const checkin = (body: { deviceId: string; placeId: string; lat: number; lon: number }) =>
   post<{ ok: boolean; distanceM: number; radiusM: number; already?: boolean; error?: string }>("/checkin", body);

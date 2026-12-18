@@ -33,7 +33,7 @@ const state = {
   manualStart: false,
   /** ルートの出発地点。現在地とは別に持つ（家にいても、京都の旅の計画ができるように） */
   start: { key: "yasaka", lat: START_PRESETS.yasaka.lat, lon: START_PRESETS.yasaka.lon, name: null } as {
-    key: StartKey; lat: number; lon: number; name: api.Bilingual | null;
+    key: StartKey; lat: number; lon: number; name: api.Bilingual | null; placeId?: string;
   },
   /** 地図をタップして出発地点を決める待ち */
   pickStart: false,
@@ -143,8 +143,8 @@ function startFeature(): GeoJSON.Feature {
 }
 
 /** 出発地点を決める。前のルートは消す（出発地点が変わると意味がなくなるので） */
-function setStart(key: StartKey, lat: number, lon: number, name: api.Bilingual | null, fly = true) {
-  state.start = { key, lat, lon, name };
+function setStart(key: StartKey, lat: number, lon: number, name: api.Bilingual | null, fly = true, placeId?: string) {
+  state.start = { key, lat, lon, name, placeId };
   (map.getSource("start") as GeoJSONSource | undefined)?.setData(startFeature());
   state.routes = []; state.routeNotice = null; state.routeEstimate = null;
   drawRoute();
@@ -216,7 +216,7 @@ function renderSpot() {
   $("#btn-checkin").addEventListener("click", () => doCheckin(s.id));
   $("#btn-start-here").addEventListener("click", () => {
     // このスポットを出発地点にして、すぐにルートを作る
-    setStart("spot", s.lat, s.lon, { ja: s.name_ja, en: s.name_en ?? s.name_ja }, false);
+    setStart("spot", s.lat, s.lon, { ja: s.name_ja, en: s.name_en ?? s.name_ja }, false, s.id);
     showTab("route");
     renderRoute();
     doPlan($("#route-form") as HTMLFormElement);
@@ -352,7 +352,7 @@ async function doPlan(f: HTMLFormElement) {
   const btn = f.querySelector("button[type=submit]") as HTMLButtonElement;
   btn.disabled = true; btn.textContent = t("making");
   try {
-    const res = await api.planRoutes({ lat: state.start.lat, lon: state.start.lon, ...form });
+    const res = await api.planRoutes({ lat: state.start.lat, lon: state.start.lon, startPlaceId: state.start.placeId ?? null, ...form });
     if (res.error) { toast(res.error); return; }
     state.routes = res.routes; state.activeRoute = 0;
     state.routeNotice = res.notice; state.routeEstimate = res.estimate;
