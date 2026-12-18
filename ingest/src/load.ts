@@ -323,7 +323,8 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
     const ol = overview.get(ok) ?? [];
     if (ol.length < OVERVIEW_PER_CELL) {
       ol.push({ type: "Feature", id: r.id, geometry: feature.geometry,
-        properties: { id: r.id, name_ja: r.name_ja, name_en: r.name_en, kind: r.kind, popularity: r.popularity } });
+        // cell：その名所が入っている区画。地図で引いた状態のタップは座標が丸められていることがあるので、区画はこれで決める
+        properties: { id: r.id, name_ja: r.name_ja, name_en: r.name_en, kind: r.kind, popularity: r.popularity, cell: k } });
       overview.set(ok, ol);
     }
   }

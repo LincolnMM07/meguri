@@ -43,7 +43,7 @@ export type Meta = {
   works: Array<{ key: string; type: string; ja: string; en: string | null; n: number }>;
   cells: Record<string, number>;
 };
-export type LightProps = Pick<SpotProps, "id" | "name_ja" | "name_en" | "kind" | "popularity">;
+export type LightProps = Pick<SpotProps, "id" | "name_ja" | "name_en" | "kind" | "popularity"> & { cell: string };
 // meta.json は毎回最新を確かめる。ほかのファイルは version つきの URL にして、ブラウザのキャッシュを使う
 export const loadMeta = () => fetch("/data/meta.json", { cache: "no-cache" }).then(json<Meta>);
 export const loadOverview = (v: string) => fetch(`/data/overview.json?v=${v}`).then(json<GeoJSON.FeatureCollection<GeoJSON.Point, LightProps>>);

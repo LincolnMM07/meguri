@@ -132,7 +132,9 @@ map.on("load", async () => {
     const f = e.features?.[0];
     if (!f || state.devPick || state.pickStart) return;
     const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
-    selectSpot(String(f.properties?.id), { lat, lon });
+    // 引いた状態の名所は、入っている区画のキーを持っている（地図の座標は丸められていて、区画の境目でずれることがある）
+    const cell = f.properties?.cell as string | undefined;
+    selectSpot(String(f.properties?.id), { lat, lon }, cell);
   });
   map.on("mouseenter", "spots", () => (map.getCanvas().style.cursor = "pointer"));
   map.on("mouseleave", "spots", () => (map.getCanvas().style.cursor = ""));
@@ -261,9 +263,9 @@ function bindDevLoc() {
  * スポットを開く。まだ読んでいない区画のスポット（検索・ルート・スタンプから開いたとき）は、
  * 位置から区画を決めて、その区画を読んでから開く
  */
-async function selectSpot(id: string, pos?: { lat: number; lon: number }) {
-  if (!state.spots.has(id) && pos && state.meta) {
-    try { await loadCell(cellKey(pos.lat, pos.lon, state.meta.cell)); } catch { toast(t("error")); return; }
+async function selectSpot(id: string, pos?: { lat: number; lon: number }, cell?: string) {
+  if (!state.spots.has(id) && (pos || cell) && state.meta) {
+    try { await loadCell(cell ?? cellKey(pos!.lat, pos!.lon, state.meta.cell)); } catch { toast(t("error")); return; }
   }
   const s = state.spots.get(id);
   if (!s) return;
