@@ -130,7 +130,8 @@ export type Entity = {
   claims?: Record<string, Claim[]>;
 };
 /** 使う部分だけを残す（全部持つと、県全体で何十MBにもなるため） */
-const KEEP_CLAIMS = ["P31", "P625", ...Object.keys(PROPS)];
+// P361（〜の一部）：寺社の本殿や門のように、別の名所の一部であるものを見分けるのに使う
+const KEEP_CLAIMS = ["P31", "P361", "P625", ...Object.keys(PROPS)];
 function slim(e: Entity & { missing?: string }): Entity | null {
   if (e.missing !== undefined) return null;
   const claims: Record<string, Claim[]> = {};
@@ -147,16 +148,36 @@ type Box = { id: string; south: number; west: number; north: number; east: numbe
  * 1つの四角の名所を取る。名所が多くて重い四角（京都市の中心など）は、何度も断られたら4つに分けて聞き直す。
  * 分けた四角も1つずつ保存するので、途中で止まっても続きから取れる
  */
-async function tileElements(t: Box, depth: number): Promise<OsmElement[]> {
-  const file = join(CACHE, "osm_parts", `${t.id}.json`);
+/**
+ * 問い合わせは2つに分けて、別々に保存する（あとから種類を足しても、前に取った分を取り直さなくてよいように）
+ * - base：寺社・史跡・観光地・博物館・庭園
+ * - extra（2026-12-19 に足した）：宗教の土地だけで登録された寺社（伏見稲荷大社など）、文化財の印だけのもの（延暦寺など）、名のある橋（四条大橋・宇治橋など）
+ */
+const LAYERS = [
+  { key: "base", lines: (b: string) => [
+    `nwr["amenity"="place_of_worship"]["wikidata"](${b});`,
+    `nwr["historic"]["wikidata"](${b});`,
+    `nwr["tourism"~"^(attraction|museum|viewpoint|gallery)$"]["wikidata"](${b});`,
+    `nwr["leisure"="garden"]["wikidata"](${b});`,
+  ] },
+  { key: "extra", lines: (b: string) => [
+    `nwr["landuse"="religious"]["wikidata"](${b});`,
+    `nwr["heritage"]["wikidata"](${b});`,
+    `nwr["man_made"="bridge"]["wikidata"](${b});`,
+  ] },
+] as const;
+type Layer = { key: string; lines: (b: string) => string[] };
+/** まだ何も取っていない四角は、2つをまとめて1回で聞く（問い合わせの回数を半分にするため）。結果は base 側に保存する */
+const ALL_LAYERS: Layer = { key: "all", lines: (b) => LAYERS.flatMap((l) => l.lines(b)) };
+const layerDir = (l: { key: string }, areaId: string) => join(CACHE, l.key === "base" ? `osm_${areaId}` : `osm_${l.key}_${areaId}`);
+
+async function tileElements(t: Box, depth: number, layer: Layer): Promise<OsmElement[]> {
+  const file = join(CACHE, "osm_parts", `${layer.key === "base" ? "" : layer.key + "_"}${t.id}.json`);
   if (depth > 0 && !REFRESH && existsSync(file)) return readJson(file, { elements: [] as OsmElement[] }).elements;
   const bbox = `${t.south},${t.west},${t.north},${t.east}`;
   const q = `[out:json][timeout:120];
 (
-  nwr["amenity"="place_of_worship"]["wikidata"](${bbox});
-  nwr["historic"]["wikidata"](${bbox});
-  nwr["tourism"~"^(attraction|museum|viewpoint|gallery)$"]["wikidata"](${bbox});
-  nwr["leisure"="garden"]["wikidata"](${bbox});
+  ${layer.lines(bbox).join("\n  ")}
 );
 out center tags;`;
   try {
@@ -176,7 +197,7 @@ out center tags;`;
     const out = new Map<string, OsmElement>();
     for (const p of parts) {
       await sleep(OVERPASS_GAP_MS);
-      for (const el of await tileElements(p, depth + 1)) out.set(`${el.type}/${el.id}`, el);
+      for (const el of await tileElements(p, depth + 1, layer)) out.set(`${el.type}/${el.id}`, el);
     }
     return [...out.values()];
   }
@@ -197,21 +218,31 @@ async function fetchArea(areaId: AreaId) {
   const allTiles = tilesOf(area);
   const tiles = allTiles.filter((t) => tileTouches(boundary, t));
   console.log(`1. OpenStreetMap から ${area.name_ja} の寺社・名所を取得（${tiles.length} タイル。県に掛からない ${allTiles.length - tiles.length} タイルは飛ばす）`);
-  const tileDir = join(CACHE, `osm_${areaId}`);
-  mkdirSync(tileDir, { recursive: true });
   const elements = new Map<string, OsmElement>();
   let fetchedTiles = 0;
+  for (const l of LAYERS) mkdirSync(layerDir(l, areaId), { recursive: true });
   for (const [i, t] of tiles.entries()) {
-    const file = join(tileDir, `${t.id}.json`);
-    let data: { elements: OsmElement[] };
-    if (!REFRESH && existsSync(file)) data = readJson(file, { elements: [] });
-    else {
+    const files = LAYERS.map((l) => join(layerDir(l, areaId), `${t.id}.json`));
+    const missing = LAYERS.filter((_, k) => REFRESH || !existsSync(files[k]));
+    if (missing.length === LAYERS.length) {
+      // どちらもまだ：まとめて1回で聞き、base 側に全部、extra 側には空を保存する
       if (fetchedTiles++ > 0) await sleep(OVERPASS_GAP_MS);
-      data = { elements: await tileElements(t, 0) };
-      writeFileSync(file, JSON.stringify({ elements: data.elements }));
-      console.log(`   タイル ${i + 1}/${tiles.length}（${t.id}）：${data.elements.length} 件`);
+      const els = await tileElements(t, 0, ALL_LAYERS);
+      writeFileSync(files[0], JSON.stringify({ elements: els }));
+      writeFileSync(files[1], JSON.stringify({ elements: [] }));
+      console.log(`   タイル ${i + 1}/${tiles.length}（${t.id}）：${els.length} 件`);
+    } else {
+      for (const layer of missing) {
+        if (fetchedTiles++ > 0) await sleep(OVERPASS_GAP_MS);
+        const els = await tileElements(t, 0, layer);
+        writeFileSync(files[LAYERS.indexOf(layer)], JSON.stringify({ elements: els }));
+        console.log(`   ${layer.key} タイル ${i + 1}/${tiles.length}（${t.id}）：${els.length} 件`);
+      }
     }
-    for (const e of data.elements) if (inside(e)) elements.set(`${e.type}/${e.id}`, e);
+    // base を先に入れるので、同じ OSM の要素は base の方が残る
+    for (const f of files) for (const e of readJson(f, { elements: [] as OsmElement[] }).elements) {
+      if (inside(e) && !elements.has(`${e.type}/${e.id}`)) elements.set(`${e.type}/${e.id}`, e);
+    }
   }
   const osm = [...elements.values()];
   const qids = [...new Set(osm.map((e) => e.tags.wikidata).filter((q) => /^Q\d+$/.test(q ?? "")))].sort();

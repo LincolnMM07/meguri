@@ -1,7 +1,7 @@
 /**
  * ① 土台：倉庫の事実を、決まった形の文にはめる（AIは使わない）。
  * ここで作った文は、事実そのものから作るので、間違いが入る余地がない。
- * 値が2つ以上ある年は「諸説あり」とする。値のない項目は文にしない。
+ * 値が2つ以上ある年は、記録として並べるだけにする（「諸説あり」とは書かない。最初の年と建て直した年のこともあるため）。値のない項目は文にしない。
  */
 export type Fact = { id: number; prop: string; value: string; label_ja?: string | null; label_en?: string | null };
 export type Kind = "shrine" | "temple" | "castle" | "garden" | "museum" | "spot";
@@ -46,8 +46,10 @@ export function templateText(name: { ja: string; en?: string | null }, kind: Kin
   } else if (years.length > 1) {
     use(years);
     const ys = years.map((y) => Number(y.value)).sort((a, b) => a - b);
-    ja.push(`${name.ja}は${kindJa}です。${kind === "castle" ? "築城" : kind === "shrine" || kind === "temple" ? "創建" : "できた"}の年には諸説あります（${ys.map((y) => `${y}年`).join("・")}）。`);
-    en.push(`${nameEn} is a ${kindEn}. Accounts of when it was ${verbEn} differ (${ys.join(" or ")}).`);
+    // 2つ以上の年は、言い伝えの違いのことも、最初の年と建て直した年のこともある（宇治橋：646年と1996年）。
+    // どちらか決められないので、「諸説あり」とは書かず、記録があることだけを書く
+    ja.push(`${name.ja}は${kindJa}です。${verbJa}年として、${ys.map((y) => `${y}年`).join("・")}が記録されています。`);
+    en.push(`${nameEn} is a ${kindEn}. Recorded years for when it was ${verbEn}: ${ys.join(", ")}.`);
   } else {
     ja.push(`${name.ja}は${kindJa}です。`);
     en.push(`${nameEn} is a ${kindEn}.`);

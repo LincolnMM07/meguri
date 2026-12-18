@@ -74,6 +74,7 @@ type PlaceRow = {
 function buildPlaces(b: Bundle, seen: Set<string>) {
   const out: PlaceRow[] = [];
   let skipped = 0;
+  const allQids = new Set(b.osm.map((el) => el.tags.wikidata).filter(Boolean) as string[]);
   for (const el of b.osm) {
     const qid = el.tags.wikidata;
     const e = qid ? b.entities[qid] : undefined;
@@ -81,7 +82,8 @@ function buildPlaces(b: Bundle, seen: Set<string>) {
     if (!e || seen.has(qid) || lat == null || lon == null) continue;
     seen.add(qid);
     const jaTitle = e.sitelinks?.jawiki?.title;
-    const nameJa = e.labels?.ja?.value ?? el.tags.name;
+    // 「清凉院 (京都市伏見区)」のような、同じ名前を区別するための後ろのかっこは外す
+    const nameJa = (e.labels?.ja?.value ?? el.tags.name)?.replace(/\s+\([^()]+\)$/, "");
     // 日本語版 Wikipedia の記事がないものは、出典が弱いので入れない
     if (!jaTitle || !nameJa) { skipped++; continue; }
     const enTitle = e.sitelinks?.enwiki?.title;
@@ -89,6 +91,12 @@ function buildPlaces(b: Bundle, seen: Set<string>) {
     // OSM ではお墓や碑に「その人物」の Wikidata ID が付いていることがあり、そのまま使うと「崇徳天皇は神社です」のような間違いになる
     const types = (e.claims?.P31 ?? []).map((c) => (c.mainsnak.datavalue?.value as { id?: string })?.id).filter(Boolean) as string[];
     if (!e.claims?.P625?.length || types.some((t) => NOT_A_PLACE.has(t))) { skipped++; continue; }
+    // 寺社の土地・文化財の印・橋だけで見つかったもの（追加の種類）のうち、ほかの名所の一部（本殿・唐門など）は入れない。
+    // 本体の名所があれば十分で、「本殿」のような名前だけの名所が並ぶと分かりにくいため。
+    // 寺社・史跡などの印があるもの（塔頭など）は、前から入れているので、この決まりは当てない
+    const baseTagged = ["amenity", "historic", "tourism", "leisure"].some((k) => k in el.tags);
+    const partOf = (e.claims?.P361 ?? []).map((c) => (c.mainsnak.datavalue?.value as { id?: string })?.id);
+    if (!baseTagged && partOf.some((p) => p && p !== qid && allQids.has(p))) { skipped++; continue; }
 
     const facts: PlaceRow["facts"] = [];
     for (const [pid, prop] of Object.entries(PROPS)) {
