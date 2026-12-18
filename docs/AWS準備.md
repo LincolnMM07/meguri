@@ -58,6 +58,9 @@ AWS 設定 → 右上のプロフィール →「セキュリティとサイン�
 - 地図・スポット・API すべて動く（DB は Supabase の `meguri`、東京、無料プラン、Data API オフ、全テーブル RLS オン）
 - DB の接続文字列は `scripts/set-db-url.ps1` で本人が入れた（共有プーラー、6543 番、SSL は Supabase のルート証明書で確認）
 - 本番 DB に向けてコマンドを流すとき：`powershell -ExecutionPolicy Bypass -File scripts\with-prod-db.ps1 npm run load --workspace=ingest`
+- 2026-12-19：京都府全体（604か所）を本番に入れて公開した。入れ込みは4秒、公開は約1分半
+- 公開のしかた（PowerShell から `npm run cdk:deploy -- ...` を呼ぶと、後ろの指示が正しく渡らないことがあった）：
+  `npm run build -w web` のあと、`infra` フォルダで `npx cdk deploy --profile meguri --require-approval never`
 - **Supabase の無料プランは、7日間アクセスがないと一時停止する**。面接の前に一度開いておく
 - 予算のアラートはまだ作っていない（無料プランなので請求は来ない）
 
