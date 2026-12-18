@@ -80,6 +80,24 @@ export function createApp(db: pg.Pool, config: Config) {
       founded: Number(r.founded_n) === 1 ? r.founded : null,
       heritage: r.heritage,
     }));
+    // 近くに1件もないとき：対応している地域の外にいる。いちばん近いスポットまでの距離を返して、画面で案内する
+    if (cands.length === 0) {
+      const near = await db.query(
+        `SELECT round(min(ST_Distance(geom, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography)))::int AS m FROM places WHERE status='active'`,
+        [lon, lat],
+      );
+      const nearestKm = Math.round((near.rows[0]?.m ?? 0) / 1000);
+      return c.json({
+        routes: [],
+        outOfArea: { nearestKm },
+        notice: {
+          ja: `出発地点の近くには、まだスポットがありません（いちばん近いスポットまで約${nearestKm}km）。めぐりは今、京都・東山だけに対応しています。`,
+          en: `There are no places near your start point yet (the nearest is about ${nearestKm} km away). Meguri currently covers Higashiyama, Kyoto only.`,
+        },
+        estimate: null,
+      });
+    }
+
     const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: theme.kinds, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds) });
     return c.json({
       routes,

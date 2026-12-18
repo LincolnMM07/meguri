@@ -55,6 +55,7 @@ const dict = {
   arrive: { ja: "到着の目安", en: "arrive" },
   stay: { ja: "滞在", en: "stay" },
   openMaps: { ja: "Googleマップで道順を見る", en: "Open walking directions in Google Maps" },
+  demoStart: { ja: "東山（八坂神社の前）から始める", en: "Start in Higashiyama (Yasaka Shrine)" },
   noRoute: { ja: "時間内に回れるスポットが見つかりませんでした。時間を増やすか、出発地点を変えてください。", en: "No places fit in this time. Try more time or another start point." },
   myStamps: { ja: "集めたスタンプ", en: "Your stamps" },
   noStamps: { ja: "まだスタンプはありません。スポットの近くで「スタンプを押す」を押してください。", en: "No stamps yet. Visit a place and tap “Get stamp”." },

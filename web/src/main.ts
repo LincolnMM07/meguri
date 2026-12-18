@@ -19,6 +19,9 @@ const state = {
   selected: null as string | null,
   me: null as { lat: number; lon: number } | null,
   devPick: false,
+  /** 出発地点を手で決めた（テスト用のタップ・東山から始める）。GPS の更新で上書きしない */
+  manualStart: false,
+  outOfArea: false,
   routes: [] as api.Route[],
   activeRoute: 0,
   routeNotice: null as api.Bilingual | null,
@@ -37,7 +40,11 @@ map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-ri
 map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Wikidata (CC0) / Wikipedia (CC BY-SA)" }), "bottom-right");
 const geolocate = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true });
 map.addControl(geolocate, "top-right");
-geolocate.on("geolocate", (e: GeolocationPosition) => { if (!state.devPick) state.me = { lat: e.coords.latitude, lon: e.coords.longitude }; });
+geolocate.on("geolocate", (e: GeolocationPosition) => {
+  if (!state.devPick && !state.manualStart) state.me = { lat: e.coords.latitude, lon: e.coords.longitude };
+});
+// 現在地ボタンをもう一度押したら、GPS の現在地に戻す
+geolocate.on("trackuserlocationstart", () => { state.manualStart = false; });
 
 map.on("load", async () => {
   const fc = await api.loadSpots();
@@ -91,6 +98,9 @@ map.on("load", async () => {
 
 function setMe(lat: number, lon: number) {
   state.me = { lat, lon };
+  state.manualStart = true;
+  // GPS の追跡が動いていると、地図が本当の現在地に引き戻されるので止める（現在地ボタンでまた始められる）
+  if ((geolocate as unknown as { _watchState?: string })._watchState !== "OFF") geolocate.trigger();
   (map.getSource("me") as GeoJSONSource | undefined)?.setData({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [lon, lat] } });
 }
 
@@ -183,6 +193,7 @@ async function doReport(placeId: string) {
 
 // ---- ルート ----
 const form = { theme: "", minutes: 180, pace: "normal", avoidCrowds: false };
+const DEMO_START = { lat: 35.00369, lon: 135.7785 };
 
 function renderRoute() {
   const el = $("#panel-route");
@@ -203,6 +214,7 @@ function renderRoute() {
     </form>
     ${devLocButton()}
     ${state.routeNotice ? `<p class="notice">${esc(state.routeNotice[lang])}</p>` : ""}
+    ${state.outOfArea ? `<button class="btn primary wide" id="demo-start" type="button">${esc(t("demoStart"))}</button>` : ""}
     ${state.routes.length ? `
       <div class="route-tabs">${state.routes.map((x, i) => `<button class="route-tab ${i === state.activeRoute ? "active" : ""}" data-i="${i}" style="--c:${ROUTE_COLOR[x.variant]}" type="button">${esc(x.title[lang])}<small>${x.stops.length}${lang === "en" ? " stops" : "か所"}・${fmtMin(x.totalMin)}</small></button>`).join("")}</div>
       ${r ? `<div class="route-detail">
@@ -216,6 +228,12 @@ function renderRoute() {
       </div>` : ""}` : ""}`;
   const f = $("#route-form") as HTMLFormElement;
   f.addEventListener("submit", (e) => { e.preventDefault(); doPlan(f); });
+  $("#demo-start")?.addEventListener("click", () => {
+    // 東山の真ん中（八坂神社の西楼門の前）を出発地点にして、そのままルートを作る
+    setMe(DEMO_START.lat, DEMO_START.lon);
+    map.flyTo({ center: [DEMO_START.lon, DEMO_START.lat], zoom: 14 });
+    doPlan(f);
+  });
   el.querySelectorAll<HTMLButtonElement>(".route-tab").forEach((b) => b.addEventListener("click", () => { state.activeRoute = Number(b.dataset.i); drawRoute(); renderRoute(); }));
   el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => selectSpot(b.dataset.id!)));
   bindDevLoc();
@@ -251,7 +269,8 @@ async function doPlan(f: HTMLFormElement) {
     if (res.error) { toast(res.error); return; }
     state.routes = res.routes; state.activeRoute = 0;
     state.routeNotice = res.notice; state.routeEstimate = res.estimate;
-    if (!res.routes.length) toast(t("noRoute"));
+    state.outOfArea = Boolean(res.outOfArea);
+    if (!res.routes.length && !res.outOfArea) toast(t("noRoute"));
     drawRoute();
   } catch { toast(t("error")); }
   finally { renderRoute(); }
