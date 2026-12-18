@@ -248,6 +248,14 @@ async function doReport(placeId: string) {
 
 // ---- ルート ----
 const form = { theme: "", minutes: 180, pace: "normal", avoidCrowds: false };
+/** 選べるテーマ（データで実際に対応できるものだけ）。value は API が読み取る言葉 */
+const THEMES: Array<{ value: string; label: Key }> = [
+  { value: "", label: "theme_any" },
+  { value: "神社", label: "theme_shrine" },
+  { value: "お寺", label: "theme_temple" },
+  { value: "歴史", label: "theme_history" },
+  { value: "美術館", label: "theme_museum" },
+];
 
 function renderRoute() {
   const el = $("#panel-route");
@@ -255,7 +263,8 @@ function renderRoute() {
   const r = state.routes[state.activeRoute];
   el.innerHTML = `
     <form id="route-form" class="route-form">
-      <label>${esc(t("theme"))}<input name="theme" value="${esc(form.theme)}" placeholder="${esc(t("themePh"))}" maxlength="100" /></label>
+      <label>${esc(t("theme"))}<select name="theme">${THEMES.map((th) =>
+        `<option value="${th.value}" ${th.value === form.theme ? "selected" : ""}>${esc(t(th.label))}</option>`).join("")}</select></label>
       <div class="row">
         <label>${esc(t("time"))}<select name="minutes">${[60, 120, 180, 240, 360].map((m) =>
           `<option value="${m}" ${m === form.minutes ? "selected" : ""}>${m >= 60 ? `${m / 60}${lang === "en" ? "h" : "時間"}` : m}</option>`).join("")}</select></label>

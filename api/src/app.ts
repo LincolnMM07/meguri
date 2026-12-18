@@ -59,6 +59,16 @@ export function createApp(db: pg.Pool, config: Config) {
     if (!isLat(lat) || !isLon(lon)) return c.json({ error: "出発地点（lat/lon）が正しくありません" }, 400);
     if (!(minutes >= 30 && minutes <= 600)) return c.json({ error: "使える時間は30〜600分で指定してください" }, 400);
     const theme = parseTheme(String(body.theme ?? "").slice(0, 100));
+    // 対応していないテーマには、関係のないルートを出さない（はっきり「まだない」と伝える）
+    if (theme.unsupported) {
+      return c.json({
+        routes: [],
+        notice: theme.unsupported === "anime"
+          ? { ja: "アニメの聖地めぐりは、まだ準備中です。今使えるテーマ：神社、お寺、歴史・文化財、美術館・博物館", en: "Anime locations are not available yet. Themes you can use now: shrines, temples, history, museums" }
+          : { ja: "このテーマに合うスポットは、まだありません。今使えるテーマ：神社、お寺、歴史・文化財、美術館・博物館", en: "No places match this theme yet. Themes you can use now: shrines, temples, history, museums" },
+        estimate: null,
+      });
+    }
 
     // 歩いて行ける範囲（使える時間の半分で往復できる距離）の候補を、倉庫から取る
     const speedKmh = pace === "slow" ? 3.2 : pace === "fast" ? 4.8 : 4.0;
@@ -101,11 +111,9 @@ export function createApp(db: pg.Pool, config: Config) {
     const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: theme.kinds, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds) });
     return c.json({
       routes,
-      notice: theme.unsupported === "anime"
-        ? { ja: "アニメの聖地はまだ準備中です。今は寺社・名所のルートを出しています。", en: "Anime locations are not available yet. Showing temples, shrines and landmarks." }
-        : theme.unsupported === "unknown"
-          ? { ja: "テーマに合うスポットが見つからなかったので、全体から選びました。（使える例：神社、お寺、歴史、庭園、美術館）", en: "No places matched your theme, so these routes use all places. (Try: shrine, temple, history, garden, museum)" }
-          : null,
+      notice: routes.length === 0 && theme.kinds
+        ? { ja: "出発地点から歩ける範囲に、このテーマに合うスポットが足りませんでした。出発地点か時間を変えてみてください。", en: "Not enough places for this theme within walking range. Try another start point or more time." }
+        : null,
       estimate: { ja: "歩く時間は直線距離から出した目安です", en: "Walking times are estimates based on straight-line distance" },
     });
   });

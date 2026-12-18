@@ -79,9 +79,8 @@ export function buildRoute(cands: Candidate[], req: RouteRequest, variant: Varia
   const maxPop = Math.max(0, ...cands.map((c) => c.popularity));
   const score = new Map(cands.map((c) => [c.id, scoreOf(c, req, variant, maxPop) * (penalty.get(c.id) ?? 1)]));
   // 計算を軽くするため、点数の高い60件までに絞る
-  // テーマがあるときは、テーマに合うスポットだけを使う（合うものが2件未満なら全体から選ぶ）
-  const themed = req.kinds ? cands.filter((c) => req.kinds!.includes(c.kind)) : cands;
-  const base = themed.length >= 2 ? themed : cands;
+  // テーマがあるときは、テーマに合うスポットだけを使う。足りなくても、関係のないスポットで埋めない
+  const base = req.kinds ? cands.filter((c) => req.kinds!.includes(c.kind)) : cands;
   const pool = [...base].filter((c) => (score.get(c.id) ?? 0) > 0.05)
     .sort((a, b) => (score.get(b.id)! - score.get(a.id)!)).slice(0, 60);
 
