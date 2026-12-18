@@ -1,0 +1,20 @@
+{
+  "name": "@meguri/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "test": "tsx --test src/*.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "hono": "^4.9.0",
+    "@hono/node-server": "^1.19.0",
+    "pg": "^8.16.0",
+    "dotenv": "^17.0.0",
+    "@aws-sdk/client-ssm": "^3.900.0"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.15.0"
+  }
+}

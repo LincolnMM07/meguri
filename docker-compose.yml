@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    environment:
+      POSTGRES_USER: meguri
+      POSTGRES_PASSWORD: meguri_dev
+      POSTGRES_DB: meguri
+    ports:
+      - "5432:5432"
+    volumes:
+      - meguri-db:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+volumes:
+  meguri-db:

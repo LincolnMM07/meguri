@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "meguri-api", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "-w", "api"], "port": 8787 },
+    { "name": "meguri-web", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "-w", "web"], "port": 5173 }
+  ]
+}

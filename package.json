@@ -1,0 +1,25 @@
+{
+  "name": "meguri",
+  "private": true,
+  "workspaces": [
+    "ingest",
+    "api",
+    "web",
+    "infra"
+  ],
+  "scripts": {
+    "db:up": "docker compose up -d db",
+    "db:down": "docker compose down",
+    "ingest": "npm run fetch -w ingest && npm run load -w ingest",
+    "dev:api": "npm run dev -w api",
+    "dev:web": "npm run dev -w web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "cdk:synth": "npm run build -w web && npm run synth -w infra",
+    "cdk:deploy": "npm run build -w web && npm run deploy -w infra"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "tsx": "^4.20.0",
+    "@types/node": "^24.0.0"
+  }
+}

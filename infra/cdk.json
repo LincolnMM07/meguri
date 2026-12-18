@@ -1,0 +1,7 @@
+{
+  "app": "npx tsx bin/meguri.ts",
+  "context": {
+    "region": "ap-northeast-1",
+    "budgetUsd": 3
+  }
+}

@@ -1,0 +1,1 @@
+{ "extends": "../tsconfig.base.json", "compilerOptions": { "moduleResolution": "Bundler" }, "include": ["bin", "lib"] }

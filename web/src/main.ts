@@ -1,0 +1,330 @@
+import maplibregl, { type GeoJSONSource, type MapLayerMouseEvent } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import "./style.css";
+import * as api from "./api";
+import { getLang, setLang, t, type Key } from "./i18n";
+
+const KIND_COLOR: Record<string, string> = {
+  shrine: "#c0392b", temple: "#7a5230", castle: "#2c3e50", garden: "#2e7d32", museum: "#6a1b9a", spot: "#546e7a",
+};
+const ROUTE_COLOR: Record<string, string> = { classic: "#c0392b", hidden: "#1e6f8e", relaxed: "#6b8e23" };
+
+const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const nameOf = (p: { name_ja: string; name_en: string | null }) => (getLang() === "en" ? p.name_en ?? p.name_ja : p.name_ja);
+
+const state = {
+  spots: new Map<string, api.SpotProps & { lat: number; lon: number }>(),
+  hidden: new Set<string>(),           // "Q123:ja"
+  selected: null as string | null,
+  me: null as { lat: number; lon: number } | null,
+  devPick: false,
+  routes: [] as api.Route[],
+  activeRoute: 0,
+  routeNotice: null as api.Bilingual | null,
+  routeEstimate: null as api.Bilingual | null,
+};
+
+// ---- 地図 ----
+const map = new maplibregl.Map({
+  container: "map",
+  style: "https://tiles.openfreemap.org/styles/liberty", // 無料・キー不要の地図（© OpenStreetMap contributors）
+  center: [135.781, 35.004],
+  zoom: 14,
+  attributionControl: false,
+});
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Wikidata (CC0) / Wikipedia (CC BY-SA)" }), "bottom-right");
+const geolocate = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true });
+map.addControl(geolocate, "top-right");
+geolocate.on("geolocate", (e: GeolocationPosition) => { if (!state.devPick) state.me = { lat: e.coords.latitude, lon: e.coords.longitude }; });
+
+map.on("load", async () => {
+  const fc = await api.loadSpots();
+  for (const f of fc.features) {
+    const [lon, lat] = f.geometry.coordinates;
+    state.spots.set(f.properties.id, { ...f.properties, lat, lon });
+  }
+  map.addSource("spots", { type: "geojson", data: fc });
+  map.addLayer({
+    id: "spots", type: "circle", source: "spots",
+    paint: {
+      "circle-color": ["match", ["get", "kind"], ...Object.entries(KIND_COLOR).flat(), "#546e7a"] as never,
+      "circle-radius": ["interpolate", ["linear"], ["get", "popularity"], 0, 5, 40, 9, 100, 12],
+      "circle-stroke-color": "#fff", "circle-stroke-width": 2,
+    },
+  });
+  map.addLayer({
+    id: "spot-labels", type: "symbol", source: "spots", minzoom: 14.5,
+    layout: {
+      "text-field": ["get", getLang() === "en" ? "name_en" : "name_ja"], "text-size": 12,
+      "text-offset": [0, 1.2], "text-anchor": "top", "text-optional": true,
+    },
+    paint: { "text-color": "#3b2a22", "text-halo-color": "#fff", "text-halo-width": 1.5 },
+  });
+  // ルートの線（道に沿っていない「直線」の目安）と、番号つきの停留所
+  map.addSource("route", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id: "route-line", type: "line", source: "route", filter: ["==", "$type", "LineString"],
+    paint: { "line-color": ["get", "color"], "line-width": 4, "line-dasharray": [2, 1.5] } });
+  map.addLayer({ id: "route-stops", type: "circle", source: "route", filter: ["==", "$type", "Point"],
+    paint: { "circle-color": ["get", "color"], "circle-radius": 11, "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+  map.addLayer({ id: "route-num", type: "symbol", source: "route", filter: ["==", "$type", "Point"],
+    layout: { "text-field": ["get", "n"], "text-size": 12, "text-allow-overlap": true },
+    paint: { "text-color": "#fff" } });
+  map.addSource("me", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id: "me", type: "circle", source: "me",
+    paint: { "circle-color": "#1a73e8", "circle-radius": 8, "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
+
+  map.on("click", "spots", (e: MapLayerMouseEvent) => { if (!state.devPick) selectSpot(String(e.features?.[0]?.properties?.id)); });
+  map.on("mouseenter", "spots", () => (map.getCanvas().style.cursor = "pointer"));
+  map.on("mouseleave", "spots", () => (map.getCanvas().style.cursor = ""));
+  map.on("click", (e) => {
+    if (!state.devPick) return;
+    setMe(e.lngLat.lat, e.lngLat.lng);
+    state.devPick = false;
+    toast(`📍 ${e.lngLat.lat.toFixed(5)}, ${e.lngLat.lng.toFixed(5)}`);
+    renderAll();
+  });
+
+  api.hidden().then((h) => { h.hidden.forEach((x) => state.hidden.add(`${x.place_id}:${x.lang}`)); renderSpot(); }).catch(() => {});
+});
+
+function setMe(lat: number, lon: number) {
+  state.me = { lat, lon };
+  (map.getSource("me") as GeoJSONSource | undefined)?.setData({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [lon, lat] } });
+}
+
+// ---- 画面の部品 ----
+function toast(msg: string) {
+  const el = $("#toast");
+  el.textContent = msg; el.hidden = false;
+  clearTimeout((el as unknown as { _t?: number })._t);
+  (el as unknown as { _t?: number })._t = window.setTimeout(() => (el.hidden = true), 3500);
+}
+
+function showTab(name: string) {
+  document.querySelectorAll<HTMLButtonElement>(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  for (const p of ["spot", "route", "stamps"]) $(`#panel-${p}`).hidden = p !== name;
+  if (name === "stamps") renderStamps();
+}
+document.querySelectorAll<HTMLButtonElement>(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab!)));
+
+function devLocButton() {
+  return `<button class="link dev" id="dev-loc" type="button">🧪 ${esc(state.devPick ? t("devLocOn") : t("devLoc"))}</button>`;
+}
+function bindDevLoc() {
+  document.querySelectorAll<HTMLButtonElement>("#dev-loc").forEach((b) => b.addEventListener("click", () => {
+    state.devPick = !state.devPick; renderAll(); if (state.devPick) toast(t("devLocOn"));
+  }));
+}
+
+// ---- スポット ----
+function selectSpot(id: string) {
+  const s = state.spots.get(id);
+  if (!s) return;
+  state.selected = id;
+  // スマホでは下にパネルがあるので、スポットが見える位置（画面の上寄り）に動かす
+  const wide = window.innerWidth >= 820;
+  map.easeTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), 15.5), duration: 600,
+    offset: wide ? [190, 0] : [0, -window.innerHeight * 0.22] });
+  showTab("spot");
+  renderSpot();
+}
+
+function renderSpot() {
+  const el = $("#panel-spot");
+  const s = state.selected ? state.spots.get(state.selected) : null;
+  if (!s) { el.innerHTML = `<p class="muted">${esc(t("pickSpot"))}</p>${devLocButton()}`; bindDevLoc(); return; }
+  const lang = getLang();
+  const isHidden = state.hidden.has(`${s.id}:${lang}`);
+  const text = lang === "en" ? s.text_en : s.text_ja;
+  const facts = s.facts.filter((f) => (lang === "en" ? f.en : f.ja));
+  const wiki = lang === "en" && s.enwiki ? s.enwiki : s.jawiki;
+  el.innerHTML = `
+    <div class="spot-head">
+      <span class="kind" style="background:${KIND_COLOR[s.kind] ?? "#546e7a"}">${esc(t(`kind_${s.kind}` as Key))}</span>
+      <h2>${esc(nameOf(s))}</h2>
+      ${lang === "en" ? `<div class="muted">${esc(s.name_ja)}</div>` : s.name_en ? `<div class="muted">${esc(s.name_en)}</div>` : ""}
+    </div>
+    ${isHidden ? `<p class="notice">${esc(t("hiddenText"))}</p>` : text ? `<p class="text">${esc(text)}</p><p class="how">${esc(t("howMade"))}</p>` : `<p class="muted">${esc(t("noText"))}</p>`}
+    <div class="actions">
+      <button class="btn primary" id="btn-checkin" type="button">🔴 ${esc(t("checkin"))}</button>
+      ${isHidden ? "" : `<button class="btn ghost" id="btn-report" type="button">${esc(t("report"))}</button>`}
+    </div>
+    ${facts.length && !isHidden ? `<details class="facts"><summary>${esc(t("facts"))}</summary><dl>${facts.map((f) => `
+      <dt>${esc(t(`prop_${f.prop}` as Key))}</dt><dd>${esc((lang === "en" ? f.en : f.ja) ?? "")}${f.ref ? ` <span class="ref" title="${esc(t("refMark"))}">✓</span>` : ""}</dd>`).join("")}</dl></details>` : ""}
+    <p class="sources">${esc(t("sources"))}：<a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a> ・ <a href="${esc(s.wikidata)}" target="_blank" rel="noopener">Wikidata</a></p>
+    ${devLocButton()}`;
+  $("#btn-checkin").addEventListener("click", () => doCheckin(s.id));
+  document.querySelector("#btn-report")?.addEventListener("click", () => doReport(s.id));
+  bindDevLoc();
+}
+
+async function doCheckin(placeId: string) {
+  if (!state.me) { toast(t("needLocation")); geolocate.trigger(); return; }
+  try {
+    const r = await api.checkin({ deviceId: api.deviceId(), placeId, lat: state.me.lat, lon: state.me.lon });
+    if (r.error) toast(r.error);
+    else if (!r.ok) toast(t("stampFar", { d: r.distanceM, r: r.radiusM }));
+    else toast(r.already ? t("stampAlready") : t("stampOk"));
+  } catch { toast(t("error")); }
+}
+
+async function doReport(placeId: string) {
+  const reason = prompt(t("reportAsk"));
+  if (reason === null) return;
+  try {
+    await api.report({ placeId, lang: getLang(), reason });
+    state.hidden.add(`${placeId}:${getLang()}`);
+    toast(t("reported"));
+    renderSpot();
+  } catch { toast(t("error")); }
+}
+
+// ---- ルート ----
+const form = { theme: "", minutes: 180, pace: "normal", avoidCrowds: false };
+
+function renderRoute() {
+  const el = $("#panel-route");
+  const lang = getLang();
+  const r = state.routes[state.activeRoute];
+  el.innerHTML = `
+    <form id="route-form" class="route-form">
+      <label>${esc(t("theme"))}<input name="theme" value="${esc(form.theme)}" placeholder="${esc(t("themePh"))}" maxlength="100" /></label>
+      <div class="row">
+        <label>${esc(t("time"))}<select name="minutes">${[60, 120, 180, 240, 360].map((m) =>
+          `<option value="${m}" ${m === form.minutes ? "selected" : ""}>${m >= 60 ? `${m / 60}${lang === "en" ? "h" : "時間"}` : m}</option>`).join("")}</select></label>
+        <label>${esc(t("pace"))}<select name="pace">${["slow", "normal", "fast"].map((p) =>
+          `<option value="${p}" ${p === form.pace ? "selected" : ""}>${esc(t(`pace_${p}` as Key))}</option>`).join("")}</select></label>
+      </div>
+      <label class="check"><input type="checkbox" name="avoidCrowds" ${form.avoidCrowds ? "checked" : ""}/> ${esc(t("avoidCrowds"))}</label>
+      <p class="muted small">${esc(t("start"))}${state.me ? ` ✓` : ""}</p>
+      <button class="btn primary wide" type="submit">${esc(t("makeRoute"))}</button>
+    </form>
+    ${devLocButton()}
+    ${state.routeNotice ? `<p class="notice">${esc(state.routeNotice[lang])}</p>` : ""}
+    ${state.routes.length ? `
+      <div class="route-tabs">${state.routes.map((x, i) => `<button class="route-tab ${i === state.activeRoute ? "active" : ""}" data-i="${i}" style="--c:${ROUTE_COLOR[x.variant]}" type="button">${esc(x.title[lang])}<small>${x.stops.length}${lang === "en" ? " stops" : "か所"}・${fmtMin(x.totalMin)}</small></button>`).join("")}</div>
+      ${r ? `<div class="route-detail">
+        <p class="text">${esc(r.story[lang])}</p>
+        <ol class="stops">${r.stops.map((s, i) => `
+          <li><span class="leg">🚶 ${esc(t("walk"))} ${r.legs[i].walkMin}${esc(t("minutes"))}</span>
+            <button class="stop" data-id="${s.id}" type="button"><b>${i + 1}. ${esc(nameOf(s))}</b>
+            <small>${esc(t("arrive"))} +${fmtMin(s.arriveMin)} ・ ${esc(t("stay"))} ${s.stayMin}${esc(t("minutes"))}</small></button></li>`).join("")}</ol>
+        <p class="muted small">⚠ ${esc(state.routeEstimate?.[lang] ?? "")}</p>
+        <a class="btn ghost wide" target="_blank" rel="noopener" href="${esc(mapsLink(r))}">${esc(t("openMaps"))}</a>
+      </div>` : ""}` : ""}`;
+  const f = $("#route-form") as HTMLFormElement;
+  f.addEventListener("submit", (e) => { e.preventDefault(); doPlan(f); });
+  el.querySelectorAll<HTMLButtonElement>(".route-tab").forEach((b) => b.addEventListener("click", () => { state.activeRoute = Number(b.dataset.i); drawRoute(); renderRoute(); }));
+  el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => selectSpot(b.dataset.id!)));
+  bindDevLoc();
+}
+
+const fmtMin = (m: number) => {
+  const h = Math.floor(m / 60), mm = m % 60;
+  if (getLang() === "en") return h ? `${h}h${mm ? ` ${mm}m` : ""}` : `${mm} min`;
+  return h ? `${h}時間${mm ? `${mm}分` : ""}` : `${mm}分`;
+};
+
+/** 道順は Google マップに任せる（外部リンクで渡すだけ） */
+function mapsLink(r: api.Route) {
+  const last = r.stops[r.stops.length - 1];
+  const p = new URLSearchParams({ api: "1", travelmode: "walking", destination: `${last.lat},${last.lon}` });
+  if (state.me) p.set("origin", `${state.me.lat},${state.me.lon}`);
+  const mid = r.stops.slice(0, -1).map((s) => `${s.lat},${s.lon}`).join("|");
+  if (mid) p.set("waypoints", mid);
+  return `https://www.google.com/maps/dir/?${p}`;
+}
+
+async function doPlan(f: HTMLFormElement) {
+  const fd = new FormData(f);
+  form.theme = String(fd.get("theme") ?? "");
+  form.minutes = Number(fd.get("minutes"));
+  form.pace = String(fd.get("pace"));
+  form.avoidCrowds = fd.get("avoidCrowds") === "on";
+  if (!state.me) { toast(t("needLocation")); geolocate.trigger(); return; }
+  const btn = f.querySelector("button[type=submit]") as HTMLButtonElement;
+  btn.disabled = true; btn.textContent = t("making");
+  try {
+    const res = await api.planRoutes({ ...state.me, ...form });
+    if (res.error) { toast(res.error); return; }
+    state.routes = res.routes; state.activeRoute = 0;
+    state.routeNotice = res.notice; state.routeEstimate = res.estimate;
+    if (!res.routes.length) toast(t("noRoute"));
+    drawRoute();
+  } catch { toast(t("error")); }
+  finally { renderRoute(); }
+}
+
+function drawRoute() {
+  const r = state.routes[state.activeRoute];
+  const src = map.getSource("route") as GeoJSONSource | undefined;
+  if (!src) return;
+  if (!r || !state.me) { src.setData({ type: "FeatureCollection", features: [] }); return; }
+  const color = ROUTE_COLOR[r.variant];
+  const coords: [number, number][] = [[state.me.lon, state.me.lat], ...r.stops.map((s) => [s.lon, s.lat] as [number, number])];
+  src.setData({
+    type: "FeatureCollection",
+    features: [
+      { type: "Feature", properties: { color }, geometry: { type: "LineString", coordinates: coords } },
+      ...r.stops.map((s, i) => ({ type: "Feature" as const, properties: { color, n: String(i + 1) }, geometry: { type: "Point" as const, coordinates: [s.lon, s.lat] } })),
+    ],
+  });
+  const b = new maplibregl.LngLatBounds();
+  coords.forEach((c) => b.extend(c));
+  // パネルに隠れないように余白を取る（スマホは下、PCは左にパネルがある）
+  const wide = window.innerWidth >= 820;
+  const padding = wide
+    ? { top: 80, bottom: 40, left: 420, right: 60 }
+    : { top: 80, bottom: window.innerHeight * 0.48, left: 30, right: 30 };
+  map.fitBounds(b, { padding, maxZoom: 16, duration: 700 });
+}
+
+// ---- スタンプ ----
+async function renderStamps() {
+  const el = $("#panel-stamps");
+  el.innerHTML = `<h3>${esc(t("myStamps"))}</h3><p class="muted">…</p>`;
+  try {
+    const { stamps } = await api.stamps(api.deviceId());
+    el.innerHTML = `<h3>${esc(t("myStamps"))}</h3>${stamps.length ? `<ul class="stamps">${stamps.map((s) => `
+      <li><button class="stop" data-id="${s.place_id}" type="button"><span class="seal">印</span><b>${esc(nameOf(s))}</b>
+      <small>${new Date(s.created_at).toLocaleString(getLang() === "en" ? "en-US" : "ja-JP")}</small></button></li>`).join("")}</ul>` : `<p class="muted">${esc(t("noStamps"))}</p>`}`;
+    el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => selectSpot(b.dataset.id!)));
+  } catch { el.innerHTML = `<p class="notice">${esc(t("error"))}</p>`; }
+}
+
+// ---- 検索 ----
+const searchInput = $("#search") as HTMLInputElement;
+const results = $("#search-results");
+let searchTimer = 0;
+searchInput.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = searchInput.value.trim();
+  if (!q) { results.hidden = true; return; }
+  searchTimer = window.setTimeout(async () => {
+    try {
+      const { results: rs } = await api.search(q);
+      results.innerHTML = rs.length ? rs.slice(0, 8).map((r) => `<button type="button" data-id="${r.id}"><span class="dot" style="background:${KIND_COLOR[r.kind] ?? "#546e7a"}"></span>${esc(nameOf(r))}</button>`).join("") : `<div class="muted pad">—</div>`;
+      results.hidden = false;
+      results.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.addEventListener("click", () => {
+        results.hidden = true; searchInput.value = ""; selectSpot(b.dataset.id!);
+      }));
+    } catch { /* 検索の失敗は静かに無視 */ }
+  }, 250);
+});
+$("#search-form").addEventListener("submit", (e) => { e.preventDefault(); (results.querySelector("button") as HTMLButtonElement | null)?.click(); });
+
+// ---- 言語 ----
+function renderAll() {
+  searchInput.placeholder = t("search");
+  $("#lang").textContent = getLang() === "ja" ? "EN" : "日本語";
+  document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((n) => (n.textContent = t(n.dataset.i18n as Key)));
+  if (map.getLayer("spot-labels")) map.setLayoutProperty("spot-labels", "text-field", ["coalesce", ["get", getLang() === "en" ? "name_en" : "name_ja"], ["get", "name_ja"]]);
+  renderSpot(); renderRoute();
+  if (!$("#panel-stamps").hidden) renderStamps();
+}
+$("#lang").addEventListener("click", () => { setLang(getLang() === "ja" ? "en" : "ja"); renderAll(); });
+
+setLang(getLang());
+renderAll();

@@ -1,0 +1,155 @@
+/**
+ * Meguri の API（Hono）。
+ * 今は Node で動かす（server.ts）。AWS に出すときは、同じ app を Lambda で包む（lambda.ts）。
+ *
+ * 見るだけのもの（地図・スポット・解説）は API を通さず、置いてあるファイル（spots.geojson）を配る。
+ * ここにあるのは、その場で計算が必要なものだけ：検索、ルート3案、チェックイン、報告。
+ */
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import type pg from "pg";
+import { parseTheme, planRoutes, type Candidate, type Kind, type Pace } from "./route.js";
+
+export type Config = { checkinRadiusM: number };
+
+const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
+const isLat = (v: number) => Number.isFinite(v) && v >= -90 && v <= 90;
+const isLon = (v: number) => Number.isFinite(v) && v >= -180 && v <= 180;
+const PACES: Pace[] = ["slow", "normal", "fast"];
+
+export function createApp(db: pg.Pool, config: Config) {
+  const app = new Hono().basePath("/api");
+  app.use("*", cors());
+
+  app.get("/health", (c) => c.json({ ok: true }));
+
+  /** 検索：名前（日英）か、近く（現在地から半径○m）。両方指定したら、名前で絞って近い順 */
+  app.get("/search", async (c) => {
+    const q = (c.req.query("q") ?? "").trim().slice(0, 50);
+    const lat = num(c.req.query("lat")), lon = num(c.req.query("lon"));
+    const radius = Math.min(num(c.req.query("radius")) || 800, 5000);
+    const hasPoint = isLat(lat) && isLon(lon);
+    if (!q && !hasPoint) return c.json({ error: "q か lat/lon を指定してください" }, 400);
+    const params: unknown[] = [];
+    const where: string[] = ["status = 'active'"];
+    if (q) { params.push(`%${q}%`); where.push(`(name_ja ILIKE $${params.length} OR name_en ILIKE $${params.length})`); }
+    let dist = "NULL::float";
+    if (hasPoint) {
+      params.push(lon, lat);
+      const pt = `ST_SetSRID(ST_MakePoint($${params.length - 1}, $${params.length}), 4326)::geography`;
+      dist = `ST_Distance(geom, ${pt})`;
+      if (!q) { params.push(radius); where.push(`ST_DWithin(geom, ${pt}, $${params.length})`); }
+    }
+    const { rows } = await db.query(
+      `SELECT id, name_ja, name_en, kind, ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lon,
+              round(${dist})::int AS distance_m
+       FROM places WHERE ${where.join(" AND ")}
+       ORDER BY ${hasPoint ? "distance_m" : "popularity DESC"} LIMIT 30`,
+      params,
+    );
+    return c.json({ results: rows });
+  });
+
+  /** ルート3案。AIは使わない（物語は型の文。AIの物語は後から差し替える） */
+  app.post("/routes", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const lat = num(body.lat), lon = num(body.lon);
+    const minutes = Math.round(num(body.minutes));
+    const pace: Pace = PACES.includes(body.pace) ? body.pace : "normal";
+    if (!isLat(lat) || !isLon(lon)) return c.json({ error: "出発地点（lat/lon）が正しくありません" }, 400);
+    if (!(minutes >= 30 && minutes <= 600)) return c.json({ error: "使える時間は30〜600分で指定してください" }, 400);
+    const theme = parseTheme(String(body.theme ?? "").slice(0, 100));
+
+    // 歩いて行ける範囲（使える時間の半分で往復できる距離）の候補を、倉庫から取る
+    const speedKmh = pace === "slow" ? 3.2 : pace === "fast" ? 4.8 : 4.0;
+    const reachM = Math.min((speedKmh * 1000 * minutes) / 60 / 2, 6000);
+    const { rows } = await db.query(
+      `SELECT p.id, p.name_ja, p.name_en, p.kind, p.popularity,
+              ST_Y(p.geom::geometry) AS lat, ST_X(p.geom::geometry) AS lon,
+              (SELECT min(value::int) FROM facts f WHERE f.place_id=p.id AND f.prop='founded' AND f.status='active') AS founded,
+              EXISTS (SELECT 1 FROM facts f WHERE f.place_id=p.id AND f.prop='heritage' AND f.status='active') AS heritage,
+              (SELECT count(*) FROM facts f WHERE f.place_id=p.id AND f.prop='founded' AND f.status='active') AS founded_n
+       FROM places p
+       WHERE p.status='active' AND ST_DWithin(p.geom, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography, $3)`,
+      [lon, lat, reachM],
+    );
+    const cands: Candidate[] = rows.map((r) => ({
+      id: r.id, name_ja: r.name_ja, name_en: r.name_en, kind: r.kind as Kind, popularity: r.popularity,
+      lat: r.lat, lon: r.lon,
+      // 年に諸説あるものは、時代順の並べ替えに使わない
+      founded: Number(r.founded_n) === 1 ? r.founded : null,
+      heritage: r.heritage,
+    }));
+    const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: theme.kinds, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds) });
+    return c.json({
+      routes,
+      notice: theme.unsupported === "anime"
+        ? { ja: "アニメの聖地はまだ準備中です。今は寺社・名所のルートを出しています。", en: "Anime locations are not available yet. Showing temples, shrines and landmarks." }
+        : theme.unsupported === "unknown"
+          ? { ja: "テーマに合うスポットが見つからなかったので、全体から選びました。（使える例：神社、お寺、歴史、庭園、美術館）", en: "No places matched your theme, so these routes use all places. (Try: shrine, temple, history, garden, museum)" }
+          : null,
+      estimate: { ja: "歩く時間は直線距離から出した目安です", en: "Walking times are estimates based on straight-line distance" },
+    });
+  });
+
+  /** チェックイン：スポットから半径○m以内にいれば、スタンプを押す */
+  app.post("/checkin", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const lat = num(body.lat), lon = num(body.lon);
+    const deviceId = String(body.deviceId ?? "");
+    const placeId = String(body.placeId ?? "");
+    if (!/^[\w-]{8,64}$/.test(deviceId) || !/^Q\d+$/.test(placeId) || !isLat(lat) || !isLon(lon)) {
+      return c.json({ error: "入力が正しくありません" }, 400);
+    }
+    const pt = "ST_SetSRID(ST_MakePoint($2,$3),4326)::geography";
+    const { rows } = await db.query(
+      `SELECT round(ST_Distance(geom, ${pt}))::int AS distance_m FROM places WHERE id=$1 AND status='active'`,
+      [placeId, lon, lat],
+    );
+    if (!rows[0]) return c.json({ error: "スポットが見つかりません" }, 404);
+    const distanceM: number = rows[0].distance_m;
+    if (distanceM > config.checkinRadiusM) {
+      return c.json({ ok: false, distanceM, radiusM: config.checkinRadiusM });
+    }
+    const ins = await db.query(
+      `INSERT INTO stamps (device_id, place_id, geom) VALUES ($1,$2,ST_SetSRID(ST_MakePoint($3,$4),4326)::geography)
+       ON CONFLICT (device_id, place_id) DO NOTHING RETURNING created_at`,
+      [deviceId, placeId, lon, lat],
+    );
+    return c.json({ ok: true, distanceM, radiusM: config.checkinRadiusM, already: ins.rowCount === 0 });
+  });
+
+  app.get("/stamps", async (c) => {
+    const deviceId = c.req.query("deviceId") ?? "";
+    if (!/^[\w-]{8,64}$/.test(deviceId)) return c.json({ error: "deviceId が正しくありません" }, 400);
+    const { rows } = await db.query(
+      `SELECT s.place_id, p.name_ja, p.name_en, s.created_at FROM stamps s JOIN places p ON p.id=s.place_id
+       WHERE s.device_id=$1 ORDER BY s.created_at`,
+      [deviceId],
+    );
+    return c.json({ stamps: rows });
+  });
+
+  /** 間違いの報告：すぐに解説を非表示にする（確認する人がいないので、安全な側に倒す） */
+  app.post("/reports", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const placeId = String(body.placeId ?? "");
+    const lang = body.lang === "en" ? "en" : "ja";
+    if (!/^Q\d+$/.test(placeId)) return c.json({ error: "placeId が正しくありません" }, 400);
+    await db.query(`INSERT INTO reports (place_id, lang, reason) VALUES ($1,$2,$3)`, [placeId, lang, String(body.reason ?? "").slice(0, 500)]);
+    await db.query(`UPDATE texts SET status='hidden' WHERE place_id=$1 AND lang=$2`, [placeId, lang]);
+    return c.json({ ok: true });
+  });
+
+  /** 非表示になった解説の一覧。配るファイルは夜にしか更新されないので、画面はこれを見て隠す */
+  app.get("/hidden", async (c) => {
+    const { rows } = await db.query(`SELECT DISTINCT place_id, lang FROM texts WHERE status='hidden'`);
+    return c.json({ hidden: rows });
+  });
+
+  app.onError((err, c) => {
+    console.error(err);
+    return c.json({ error: "サーバーでエラーが起きました" }, 500);
+  });
+  return app;
+}

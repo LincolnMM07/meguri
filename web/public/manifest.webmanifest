@@ -1,0 +1,9 @@
+{
+  "name": "Meguri（めぐり）",
+  "short_name": "Meguri",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf7f2",
+  "theme_color": "#7a2e2e",
+  "lang": "ja"
+}
