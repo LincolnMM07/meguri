@@ -91,8 +91,8 @@ export function createApp(db: pg.Pool, config: Config) {
         routes: [],
         outOfArea: { nearestKm },
         notice: {
-          ja: `出発地点の近くには、まだスポットがありません（いちばん近いスポットまで約${nearestKm}km）。めぐりは今、京都・東山だけに対応しています。`,
-          en: `There are no places near your start point yet (the nearest is about ${nearestKm} km away). Meguri currently covers Higashiyama, Kyoto only.`,
+          ja: `出発地点の近くには、まだスポットがありません（いちばん近いスポットまで約${nearestKm}km）。めぐりは今、京都・東山だけに対応しています。上の「出発地点」で、駅や八坂神社を選んでください。`,
+          en: `There are no places near your start point yet (the nearest is about ${nearestKm} km away). Meguri currently covers Higashiyama, Kyoto only. Choose a station or Yasaka Shrine under "Start from" above.`,
         },
         estimate: null,
       });

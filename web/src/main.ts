@@ -13,15 +13,32 @@ const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const nameOf = (p: { name_ja: string; name_en: string | null }) => (getLang() === "en" ? p.name_en ?? p.name_ja : p.name_ja);
 
+/** 出発地点の候補（東山に歩いて入れる駅と、真ん中の八坂神社） */
+const START_PRESETS = {
+  yasaka: { lat: 35.00369, lon: 135.7785 },       // 八坂神社 西楼門の前
+  gionshijo: { lat: 35.00365, lon: 135.77219 },   // 京阪 祇園四条駅
+  kiyomizugojo: { lat: 34.99573, lon: 135.76882 }, // 京阪 清水五条駅
+  kyoto: { lat: 34.98583, lon: 135.75877 },       // JR 京都駅
+} as const;
+type StartKey = keyof typeof START_PRESETS | "gps" | "map" | "spot";
+
 const state = {
   spots: new Map<string, api.SpotProps & { lat: number; lon: number }>(),
   hidden: new Set<string>(),           // "Q123:ja"
   selected: null as string | null,
+  /** 本当の現在地（スタンプにだけ使う）。テスト用のタップでも決められる */
   me: null as { lat: number; lon: number } | null,
   devPick: false,
-  /** 出発地点を手で決めた（テスト用のタップ・東山から始める）。GPS の更新で上書きしない */
+  /** 現在地を手で決めた（テスト用のタップ）。GPS の更新で上書きしない */
   manualStart: false,
-  outOfArea: false,
+  /** ルートの出発地点。現在地とは別に持つ（家にいても、京都の旅の計画ができるように） */
+  start: { key: "yasaka", lat: START_PRESETS.yasaka.lat, lon: START_PRESETS.yasaka.lon, name: null } as {
+    key: StartKey; lat: number; lon: number; name: api.Bilingual | null;
+  },
+  /** 地図をタップして出発地点を決める待ち */
+  pickStart: false,
+  /** 現在地を出発地点にする待ち（GPS の答えを待っている） */
+  waitGpsStart: false,
   routes: [] as api.Route[],
   activeRoute: 0,
   routeNotice: null as api.Bilingual | null,
@@ -42,6 +59,10 @@ const geolocate = new maplibregl.GeolocateControl({ positionOptions: { enableHig
 map.addControl(geolocate, "top-right");
 geolocate.on("geolocate", (e: GeolocationPosition) => {
   if (!state.devPick && !state.manualStart) state.me = { lat: e.coords.latitude, lon: e.coords.longitude };
+  if (state.waitGpsStart) {
+    state.waitGpsStart = false;
+    setStart("gps", e.coords.latitude, e.coords.longitude, null, false);
+  }
 });
 // 現在地ボタンをもう一度押したら、GPS の現在地に戻す
 geolocate.on("trackuserlocationstart", () => { state.manualStart = false; });
@@ -81,11 +102,24 @@ map.on("load", async () => {
   map.addSource("me", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   map.addLayer({ id: "me", type: "circle", source: "me",
     paint: { "circle-color": "#1a73e8", "circle-radius": 8, "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
+  // ルートの出発地点（旗の代わりに、黒い丸に「S」）
+  map.addSource("start", { type: "geojson", data: startFeature() });
+  map.addLayer({ id: "start", type: "circle", source: "start",
+    paint: { "circle-color": "#222", "circle-radius": 10, "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+  map.addLayer({ id: "start-label", type: "symbol", source: "start",
+    layout: { "text-field": "S", "text-size": 12, "text-allow-overlap": true }, paint: { "text-color": "#fff" } });
 
-  map.on("click", "spots", (e: MapLayerMouseEvent) => { if (!state.devPick) selectSpot(String(e.features?.[0]?.properties?.id)); });
+  map.on("click", "spots", (e: MapLayerMouseEvent) => { if (!state.devPick && !state.pickStart) selectSpot(String(e.features?.[0]?.properties?.id)); });
   map.on("mouseenter", "spots", () => (map.getCanvas().style.cursor = "pointer"));
   map.on("mouseleave", "spots", () => (map.getCanvas().style.cursor = ""));
   map.on("click", (e) => {
+    if (state.pickStart) {
+      state.pickStart = false;
+      setStart("map", e.lngLat.lat, e.lngLat.lng, null, false);
+      showTab("route");
+      renderRoute();
+      return;
+    }
     if (!state.devPick) return;
     setMe(e.lngLat.lat, e.lngLat.lng);
     state.devPick = false;
@@ -102,6 +136,19 @@ function setMe(lat: number, lon: number) {
   // GPS の追跡が動いていると、地図が本当の現在地に引き戻されるので止める（現在地ボタンでまた始められる）
   if ((geolocate as unknown as { _watchState?: string })._watchState !== "OFF") geolocate.trigger();
   (map.getSource("me") as GeoJSONSource | undefined)?.setData({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [lon, lat] } });
+}
+
+function startFeature(): GeoJSON.Feature {
+  return { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [state.start.lon, state.start.lat] } };
+}
+
+/** 出発地点を決める。前のルートは消す（出発地点が変わると意味がなくなるので） */
+function setStart(key: StartKey, lat: number, lon: number, name: api.Bilingual | null, fly = true) {
+  state.start = { key, lat, lon, name };
+  (map.getSource("start") as GeoJSONSource | undefined)?.setData(startFeature());
+  state.routes = []; state.routeNotice = null; state.routeEstimate = null;
+  drawRoute();
+  if (fly) map.easeTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 14), duration: 600 });
 }
 
 // ---- 画面の部品 ----
@@ -159,6 +206,7 @@ function renderSpot() {
     ${isHidden ? `<p class="notice">${esc(t("hiddenText"))}</p>` : text ? `<p class="text">${esc(text)}</p><p class="how">${esc(t("howMade"))}</p>` : `<p class="muted">${esc(t("noText"))}</p>`}
     <div class="actions">
       <button class="btn primary" id="btn-checkin" type="button">🔴 ${esc(t("checkin"))}</button>
+      <button class="btn ghost" id="btn-start-here" type="button">🚩 ${esc(t("startHere"))}</button>
       ${isHidden ? "" : `<button class="btn ghost" id="btn-report" type="button">${esc(t("report"))}</button>`}
     </div>
     ${facts.length && !isHidden ? `<details class="facts"><summary>${esc(t("facts"))}</summary><dl>${facts.map((f) => `
@@ -166,6 +214,13 @@ function renderSpot() {
     <p class="sources">${esc(t("sources"))}：<a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a> ・ <a href="${esc(s.wikidata)}" target="_blank" rel="noopener">Wikidata</a></p>
     ${devLocButton()}`;
   $("#btn-checkin").addEventListener("click", () => doCheckin(s.id));
+  $("#btn-start-here").addEventListener("click", () => {
+    // このスポットを出発地点にして、すぐにルートを作る
+    setStart("spot", s.lat, s.lon, { ja: s.name_ja, en: s.name_en ?? s.name_ja }, false);
+    showTab("route");
+    renderRoute();
+    doPlan($("#route-form") as HTMLFormElement);
+  });
   document.querySelector("#btn-report")?.addEventListener("click", () => doReport(s.id));
   bindDevLoc();
 }
@@ -193,7 +248,6 @@ async function doReport(placeId: string) {
 
 // ---- ルート ----
 const form = { theme: "", minutes: 180, pace: "normal", avoidCrowds: false };
-const DEMO_START = { lat: 35.00369, lon: 135.7785 };
 
 function renderRoute() {
   const el = $("#panel-route");
@@ -209,12 +263,11 @@ function renderRoute() {
           `<option value="${p}" ${p === form.pace ? "selected" : ""}>${esc(t(`pace_${p}` as Key))}</option>`).join("")}</select></label>
       </div>
       <label class="check"><input type="checkbox" name="avoidCrowds" ${form.avoidCrowds ? "checked" : ""}/> ${esc(t("avoidCrowds"))}</label>
-      <p class="muted small">${esc(t("start"))}${state.me ? ` ✓` : ""}</p>
+      <label>${esc(t("startLabel"))}<select name="start" id="start-select">${startOptions()}</select></label>
+      ${state.pickStart ? `<p class="notice">${esc(t("pickStartOn"))}</p>` : ""}
       <button class="btn primary wide" type="submit">${esc(t("makeRoute"))}</button>
     </form>
-    ${devLocButton()}
     ${state.routeNotice ? `<p class="notice">${esc(state.routeNotice[lang])}</p>` : ""}
-    ${state.outOfArea ? `<button class="btn primary wide" id="demo-start" type="button">${esc(t("demoStart"))}</button>` : ""}
     ${state.routes.length ? `
       <div class="route-tabs">${state.routes.map((x, i) => `<button class="route-tab ${i === state.activeRoute ? "active" : ""}" data-i="${i}" style="--c:${ROUTE_COLOR[x.variant]}" type="button">${esc(x.title[lang])}<small>${x.stops.length}${lang === "en" ? " stops" : "か所"}・${fmtMin(x.totalMin)}</small></button>`).join("")}</div>
       ${r ? `<div class="route-detail">
@@ -228,15 +281,44 @@ function renderRoute() {
       </div>` : ""}` : ""}`;
   const f = $("#route-form") as HTMLFormElement;
   f.addEventListener("submit", (e) => { e.preventDefault(); doPlan(f); });
-  $("#demo-start")?.addEventListener("click", () => {
-    // 東山の真ん中（八坂神社の西楼門の前）を出発地点にして、そのままルートを作る
-    setMe(DEMO_START.lat, DEMO_START.lon);
-    map.flyTo({ center: [DEMO_START.lon, DEMO_START.lat], zoom: 14 });
-    doPlan(f);
+  ($("#start-select") as HTMLSelectElement).addEventListener("change", (e) => {
+    const key = (e.target as HTMLSelectElement).value as StartKey;
+    saveForm(f);
+    state.pickStart = false; state.waitGpsStart = false;
+    if (key === "map") { state.pickStart = true; toast(t("pickStartOn")); renderRoute(); return; }
+    if (key === "gps") {
+      // すでに GPS を追っているなら、その現在地を使う（ボタンを押すと追跡が止まってしまうので）
+      const watching = (geolocate as unknown as { _watchState?: string })._watchState !== "OFF";
+      if (watching && state.me && !state.manualStart) { setStart("gps", state.me.lat, state.me.lon, null); renderRoute(); return; }
+      state.waitGpsStart = true; geolocate.trigger(); return;
+    }
+    if (key in START_PRESETS) {
+      const p = START_PRESETS[key as keyof typeof START_PRESETS];
+      setStart(key, p.lat, p.lon, null);
+      renderRoute();
+    }
   });
   el.querySelectorAll<HTMLButtonElement>(".route-tab").forEach((b) => b.addEventListener("click", () => { state.activeRoute = Number(b.dataset.i); drawRoute(); renderRoute(); }));
   el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => selectSpot(b.dataset.id!)));
-  bindDevLoc();
+}
+
+/** 出発地点の選択肢。スポットや地図で選んだときは、その場所も一番上に出す */
+function startOptions() {
+  const lang = getLang();
+  const keys: StartKey[] = ["yasaka", "gionshijo", "kiyomizugojo", "kyoto", "map", "gps"];
+  const cur = state.start;
+  const extra = cur.key === "spot" && cur.name ? `<option value="spot" selected>📍 ${esc(cur.name[lang])}</option>`
+    : cur.key === "map" ? `<option value="map-picked" selected>📍 ${esc(t("pickedStart"))}</option>`
+    : cur.key === "gps" ? `<option value="gps-picked" selected>📍 ${esc(t("start_gps"))}</option>` : "";
+  return extra + keys.map((k) => `<option value="${k}" ${!extra && k === cur.key ? "selected" : ""}>${esc(t(`start_${k}` as Key))}</option>`).join("");
+}
+
+function saveForm(f: HTMLFormElement) {
+  const fd = new FormData(f);
+  form.theme = String(fd.get("theme") ?? "");
+  form.minutes = Number(fd.get("minutes"));
+  form.pace = String(fd.get("pace"));
+  form.avoidCrowds = fd.get("avoidCrowds") === "on";
 }
 
 const fmtMin = (m: number) => {
@@ -249,27 +331,22 @@ const fmtMin = (m: number) => {
 function mapsLink(r: api.Route) {
   const last = r.stops[r.stops.length - 1];
   const p = new URLSearchParams({ api: "1", travelmode: "walking", destination: `${last.lat},${last.lon}` });
-  if (state.me) p.set("origin", `${state.me.lat},${state.me.lon}`);
+  p.set("origin", `${state.start.lat},${state.start.lon}`);
   const mid = r.stops.slice(0, -1).map((s) => `${s.lat},${s.lon}`).join("|");
   if (mid) p.set("waypoints", mid);
   return `https://www.google.com/maps/dir/?${p}`;
 }
 
 async function doPlan(f: HTMLFormElement) {
-  const fd = new FormData(f);
-  form.theme = String(fd.get("theme") ?? "");
-  form.minutes = Number(fd.get("minutes"));
-  form.pace = String(fd.get("pace"));
-  form.avoidCrowds = fd.get("avoidCrowds") === "on";
-  if (!state.me) { toast(t("needLocation")); geolocate.trigger(); return; }
+  saveForm(f);
+  state.pickStart = false;
   const btn = f.querySelector("button[type=submit]") as HTMLButtonElement;
   btn.disabled = true; btn.textContent = t("making");
   try {
-    const res = await api.planRoutes({ ...state.me, ...form });
+    const res = await api.planRoutes({ lat: state.start.lat, lon: state.start.lon, ...form });
     if (res.error) { toast(res.error); return; }
     state.routes = res.routes; state.activeRoute = 0;
     state.routeNotice = res.notice; state.routeEstimate = res.estimate;
-    state.outOfArea = Boolean(res.outOfArea);
     if (!res.routes.length && !res.outOfArea) toast(t("noRoute"));
     drawRoute();
   } catch { toast(t("error")); }
@@ -280,9 +357,9 @@ function drawRoute() {
   const r = state.routes[state.activeRoute];
   const src = map.getSource("route") as GeoJSONSource | undefined;
   if (!src) return;
-  if (!r || !state.me) { src.setData({ type: "FeatureCollection", features: [] }); return; }
+  if (!r) { src.setData({ type: "FeatureCollection", features: [] }); return; }
   const color = ROUTE_COLOR[r.variant];
-  const coords: [number, number][] = [[state.me.lon, state.me.lat], ...r.stops.map((s) => [s.lon, s.lat] as [number, number])];
+  const coords: [number, number][] = [[state.start.lon, state.start.lat], ...r.stops.map((s) => [s.lon, s.lat] as [number, number])];
   src.setData({
     type: "FeatureCollection",
     features: [
