@@ -10,6 +10,8 @@ const KIND_COLOR: Record<string, string> = {
 const ROUTE_COLOR: Record<string, string> = { classic: "#c0392b", hidden: "#1e6f8e", relaxed: "#6b8e23" };
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
+/** http(s) のリンクだけを通す（javascript: などを防ぐ） */
+const safeUrl = (u: string) => (/^https?:\/\//i.test(u) ? u : "#");
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const nameOf = (p: { name_ja: string; name_en: string | null }) => (getLang() === "en" ? p.name_en ?? p.name_ja : p.name_ja);
 
@@ -210,7 +212,9 @@ function renderSpot() {
       ${isHidden ? "" : `<button class="btn ghost" id="btn-report" type="button">${esc(t("report"))}</button>`}
     </div>
     ${facts.length && !isHidden ? `<details class="facts"><summary>${esc(t("facts"))}</summary><dl>${facts.map((f) => `
-      <dt>${esc(t(`prop_${f.prop}` as Key))}</dt><dd>${esc((lang === "en" ? f.en : f.ja) ?? "")}${f.ref ? ` <span class="ref" title="${esc(t("refMark"))}">✓</span>` : ""}</dd>`).join("")}</dl></details>` : ""}
+      <dt>${esc(t(`prop_${f.prop}` as Key))}</dt><dd>${esc((lang === "en" ? f.en : f.ja) ?? "")}${f.url
+        ? ` <a class="ref-link" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(t("officialSource"))}</a>`
+        : f.ref ? ` <span class="ref" title="${esc(t("refMark"))}">✓</span>` : ""}</dd>`).join("")}</dl></details>` : ""}
     <p class="sources">${esc(t("sources"))}：<a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a> ・ <a href="${esc(s.wikidata)}" target="_blank" rel="noopener">Wikidata</a></p>
     ${devLocButton()}`;
   $("#btn-checkin").addEventListener("click", () => doCheckin(s.id));
@@ -273,6 +277,40 @@ const THEME_GROUPS: Array<{ group: Key | null; items: Array<{ value: string; lab
 const themeOption = (th: { value: string; label: Key }) =>
   `<option value="${th.value}" ${th.value === form.theme ? "selected" : ""}>${esc(t(th.label))}</option>`;
 
+/**
+ * 作品のテーマは、配っているスポットのデータ（公式ページで確かめた事実だけが入っている）から作る。
+ * ルートにならないので、3か所以上あるものだけを選べるようにする
+ */
+const MIN_WORK_SPOTS = 3;
+function workThemeOptions(): string {
+  // 作品ごと・種類ごとに、スポットの数を数える
+  const byWork = new Map<string, { type: string; ja: string; en: string | null; n: number }>();
+  const byType = new Map<string, number>();
+  for (const s of state.spots.values()) {
+    const types = new Set<string>();
+    for (const f of s.facts) {
+      if (!f.prop.startsWith("work_") || !f.key) continue;
+      const type = f.prop.slice(5);
+      const w = byWork.get(f.key) ?? { type, ja: f.ja ?? f.key, en: f.en, n: 0 };
+      w.n++; byWork.set(f.key, w); types.add(type);
+    }
+    for (const type of types) byType.set(type, (byType.get(type) ?? 0) + 1);
+  }
+  const lang = getLang();
+  const groups: string[] = [];
+  for (const type of ["anime", "game"] as const) {
+    const items: string[] = [];
+    if ((byType.get(type) ?? 0) >= MIN_WORK_SPOTS) items.push(themeOption({ value: `tag:${type}`, label: `theme_${type}_all` }));
+    for (const [key, w] of byWork) {
+      if (w.type !== type || w.n < MIN_WORK_SPOTS) continue;
+      const value = `tag:work:${key}`;
+      items.push(`<option value="${esc(value)}" ${value === form.theme ? "selected" : ""}>${esc((lang === "en" ? w.en : null) ?? w.ja)}（${w.n}）</option>`);
+    }
+    if (items.length) groups.push(`<optgroup label="${esc(t(`themeGroup_${type}`))}">${items.join("")}</optgroup>`);
+  }
+  return groups.join("");
+}
+
 function renderRoute() {
   const el = $("#panel-route");
   const lang = getLang();
@@ -281,7 +319,7 @@ function renderRoute() {
     <form id="route-form" class="route-form">
       <label>${esc(t("theme"))}<select name="theme">${THEME_GROUPS.map((g) => g.group
         ? `<optgroup label="${esc(t(g.group))}">${g.items.map(themeOption).join("")}</optgroup>`
-        : g.items.map(themeOption).join("")).join("")}</select></label>
+        : g.items.map(themeOption).join("")).join("")}${workThemeOptions()}</select></label>
       <div class="row">
         <label>${esc(t("time"))}<select name="minutes">${[60, 120, 180, 240, 360].map((m) =>
           `<option value="${m}" ${m === form.minutes ? "selected" : ""}>${m >= 60 ? `${m / 60}${lang === "en" ? "h" : "時間"}` : m}</option>`).join("")}</select></label>

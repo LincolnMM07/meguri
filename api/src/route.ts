@@ -189,15 +189,24 @@ export const TAG_THEMES = {
   kokuho: { ja: "国宝・重要文化財のある場所", en: "Places with National Treasures or Important Cultural Properties" },
   reijo: { ja: "霊場・札所めぐり", en: "Pilgrimage temples and shrines" },
   amida: { ja: "阿弥陀如来をまつるお寺", en: "Temples enshrining Amida Buddha" },
+  anime: { ja: "アニメ・マンガの舞台", en: "Anime & manga settings" },
+  game: { ja: "ゲームとつながる場所", en: "Places linked to video games" },
 } as const;
+/** 作品ごとのテーマ（例："work:uchoten"）。作品の一覧は倉庫の事実から決まる */
+export const isWorkTag = (s: string) => /^work:[a-z0-9-]{1,40}$/.test(s);
 export type TagTheme = keyof typeof TAG_THEMES;
 export const isTagTheme = (s: string): s is TagTheme => Object.hasOwn(TAG_THEMES, s);
 
 const KOKUHO_QIDS = new Set(["Q1139795", "Q1188622"]); // 国宝、重要文化財
 const AMIDA = "阿弥陀如来";
 /** スポットの事実から、当てはまるテーマを決める（AIは使わない） */
-export function tagsOf(f: { founded: number | null; heritage: string[]; partOf: string[]; deity: string[] }): TagTheme[] {
-  const tags: TagTheme[] = [];
+export function tagsOf(f: { founded: number | null; heritage: string[]; partOf: string[]; deity: string[]; works?: Array<{ type: string; key: string }> }): string[] {
+  const tags: string[] = [];
+  // 作品の舞台（公式ページで確かめたものだけが倉庫にある）
+  for (const w of f.works ?? []) {
+    if ((w.type === "anime" || w.type === "game") && !tags.includes(w.type)) tags.push(w.type);
+    tags.push(`work:${w.key}`);
+  }
   if (f.founded != null) {
     tags.push(f.founded < 1185 ? "era_heian" : f.founded < 1573 ? "era_medieval" : f.founded < 1868 ? "era_edo" : "era_modern");
   }

@@ -6,6 +6,7 @@
     "fetch": "tsx src/fetch.ts",
     "load": "tsx src/load.ts",
     "schema": "tsx src/apply-schema.ts",
+    "works": "tsx src/works.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {

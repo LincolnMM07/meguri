@@ -1,5 +1,6 @@
 // API とのやりとり。見るだけのデータ（spots.geojson）は API を通さず、置いてあるファイルを読む
-export type Fact = { prop: string; ja: string | null; en: string | null; ref: boolean };
+/** url は、公式ページが出典の事実（作品の舞台など）のときだけ入る */
+export type Fact = { prop: string; ja: string | null; en: string | null; ref: boolean; url?: string | null; key?: string | null };
 export type SpotProps = {
   id: string; name_ja: string; name_en: string | null; kind: string; popularity: number;
   jawiki: string; enwiki: string | null; wikidata: string;

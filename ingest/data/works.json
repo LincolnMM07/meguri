@@ -1,0 +1,10 @@
+{
+  "works": {
+    "touken-ranbu": { "type": "game", "ja": "刀剣乱舞", "en": "Touken Ranbu", "aliases": ["刀剣乱舞ONLINE", "刀剣乱舞-ONLINE-"] },
+    "onimusha-wots": { "type": "game", "ja": "鬼武者 Way of the Sword", "en": "Onimusha: Way of the Sword", "aliases": ["鬼武者"] }
+  },
+  "links": [
+    { "work": "touken-ranbu", "place": "Q147286", "url": "https://www.kyohaku.go.jp/jp/exhibitions/special/2026_kitano/", "site": "京都国立博物館（公式）", "placeAliases": ["京都国立博物館", "京博"] },
+    { "work": "onimusha-wots", "place": "Q1391664", "url": "https://ja.kyoto.travel/event/single.php?event_id=15433", "site": "京都観光Navi（京都市観光協会）" }
+  ]
+}

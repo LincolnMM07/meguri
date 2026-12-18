@@ -7,7 +7,8 @@
  *     → 本番では、これを S3 に置いて CloudFront で配る（今は Vite がそのまま配る）
  */
 import "dotenv/config";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { VERIFIED_FILE, WORKS_FILE, type Verified, type WorksFile } from "./works.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
@@ -121,7 +122,8 @@ async function main() {
     nPlaces++;
 
     // 事実（入れ直す。報告で hidden になったものは残す）
-    await db.query(`DELETE FROM facts WHERE place_id = $1 AND status = 'active'`, [qid]);
+    // Wikidata から来た事実だけを入れ直す（作品の舞台は、下でまとめて入れ直す）
+    await db.query(`DELETE FROM facts WHERE place_id = $1 AND status = 'active' AND prop = ANY($2)`, [qid, Object.values(PROPS)]);
     const stored: Fact[] = [];
     for (const f of facts) {
       const r = await db.query(
@@ -143,8 +145,30 @@ async function main() {
       );
     }
   }
+  // 作品の舞台：works.ts で「公式ページに両方の名前が近くに載っている」と確かめたものだけを入れる
+  let nWorks = 0;
+  await db.query(`DELETE FROM facts WHERE status = 'active' AND prop LIKE 'work_%'`);
+  if (existsSync(VERIFIED_FILE)) {
+    const data = JSON.parse(readFileSync(WORKS_FILE, "utf-8")) as WorksFile;
+    const verified = JSON.parse(readFileSync(VERIFIED_FILE, "utf-8")) as Verified;
+    for (const l of verified.links.filter((x) => x.ok)) {
+      const w = data.works[l.work];
+      if (!w || !seen.has(l.place)) continue;
+      const sid = (await db.query(
+        `INSERT INTO sources (kind, url, revision, license, retrieved_at) VALUES ('official',$1,NULL,'事実のみ（本文は保存しない）',$2)
+         ON CONFLICT (url) DO UPDATE SET retrieved_at = EXCLUDED.retrieved_at RETURNING id`,
+        [l.url, verified.checkedAt],
+      )).rows[0].id as number;
+      const r = await db.query(
+        `INSERT INTO facts (place_id, prop, value, label_ja, label_en, has_reference, source_id)
+         VALUES ($1,$2,$3,$4,$5,true,$6) ON CONFLICT (place_id, prop, value) DO NOTHING RETURNING id`,
+        [l.place, `work_${w.type}`, l.work, w.ja, w.en ?? null, sid],
+      );
+      if (r.rows[0]) nWorks++;
+    }
+  }
   await db.query("COMMIT");
-  console.log(`倉庫に入れました：スポット ${nPlaces} 件、事実 ${nFacts} 件（日本語の記事がない・場所でないので除いたもの ${skipped} 件）`);
+  console.log(`倉庫に入れました：スポット ${nPlaces} 件、事実 ${nFacts} 件、作品の舞台 ${nWorks} 件（日本語の記事がない・場所でないので除いたもの ${skipped} 件）`);
 
   // 配るファイルを書き出す（倉庫から作る）
   const rows = (await db.query(`
@@ -152,8 +176,11 @@ async function main() {
            ST_X(p.geom::geometry) AS lon, ST_Y(p.geom::geometry) AS lat,
            (SELECT body FROM texts WHERE place_id=p.id AND lang='ja' AND status='active' ORDER BY layer='ai' DESC LIMIT 1) AS text_ja,
            (SELECT body FROM texts WHERE place_id=p.id AND lang='en' AND status='active' ORDER BY layer='ai' DESC LIMIT 1) AS text_en,
-           (SELECT json_agg(json_build_object('prop',prop,'ja',label_ja,'en',label_en,'ref',has_reference) ORDER BY prop)
-              FROM facts WHERE place_id=p.id AND status='active' AND prop <> 'type') AS facts
+           (SELECT json_agg(json_build_object('prop',f.prop,'ja',f.label_ja,'en',f.label_en,'ref',f.has_reference,
+                     'url', CASE WHEN s.kind='official' THEN s.url END,
+                     'key', CASE WHEN f.prop LIKE 'work\_%' THEN f.value END) ORDER BY f.prop)
+              FROM facts f JOIN sources s ON s.id=f.source_id
+              WHERE f.place_id=p.id AND f.status='active' AND f.prop <> 'type') AS facts
     FROM places p WHERE p.status = 'active' ORDER BY p.popularity DESC`)).rows;
   mkdirSync(OUT, { recursive: true });
   const geojson = {
