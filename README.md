@@ -1,6 +1,6 @@
 # Meguri（めぐり）
 
-京都を歩いて回る、スタンプラリーの地図アプリです。テーマ（神社・お寺・歴史など）と使える時間から、回るルートを3案作ります。スポットでは、その場所の歴史の事実を日本語と英語で読めます。スポットに近づくと、スタンプを押せます。
+京都府を歩いて回る、スタンプラリーの地図アプリです。テーマ（神社・お寺・歴史など）と使える時間から、回るルートを3案作ります。スポットでは、その場所の歴史の事実を日本語と英語で読めます。スポットに近づくと、スタンプを押せます。
 
 **情報の正しさを、仕組みで守ります。** 確認する人がいない前提で作っています。
 - 事実は、公開データ（Wikidata）から出典つきで取り、自分の倉庫（PostGIS）に保管します。
@@ -10,7 +10,7 @@
 ## 今の段階（2026-12-17）：自分のPCで動く形
 | 部分 | 今 | AWS に出すとき（予定） |
 |---|---|---|
-| 地図・スポット・解説 | `web/public/data/spots.geojson` を Vite が配る | PMTiles と JSON を S3 に置き、CloudFront で配る |
+| 地図・スポット・解説 | `web/public/data/` の区画ごとの JSON（見ている範囲だけ読む）を Vite が配る | PMTiles と JSON を S3 に置き、CloudFront で配る |
 | 検索・ルート・チェックイン | Hono を Node で動かす（`api/src/server.ts`） | 同じ Hono を Lambda で動かす（`api/src/lambda.ts`） |
 | 倉庫 | Docker の PostGIS | Supabase（無料プラン）の PostGIS |
 | 仕入れ | PCで `npm run ingest` | EventBridge → Step Functions → Lambda（夜に、変わったものだけ） |
@@ -22,7 +22,7 @@
 ```powershell
 npm install
 npm run db:up          # PostGIS を起動（最初は倉庫の表も作られる）
-npm run ingest         # 仕入れ（OSM・Wikidata・Wikipedia）→ 倉庫 → spots.geojson
+npm run ingest         # 仕入れ（OSM・Wikidata・Wikipedia）→ 倉庫 → 配るファイル（data/）
 npm run dev:api        # API  http://localhost:8787/api/health
 npm run dev:web        # 画面 http://localhost:5173
 ```
@@ -82,6 +82,6 @@ web/               MapLibre の画面（日英切り替え）
 - **チェックインは端末の位置をそのまま信じる**：位置を偽ればスタンプを押せる。本番ではログインと回数の制限を入れる
 - **「間違いを報告」はだれでも何度でも呼べる**：確認する人がいないので、報告されたらすぐ隠す（安全な側）。本番では回数の制限を入れる
 - **ログインなし**：スタンプは端末ごとの ID で記録している。ブラウザのデータを消すと消える
-- **範囲は東山だけ**（`ingest/src/area.ts`）。アニメの聖地はまだない（テーマに入れると「準備中」と出る）
+- **範囲は京都府だけ**（`ingest/src/area.ts`。都道府県を足せば広がる）。作品の舞台は、公式ページで確かめられたものだけ（`ingest/data/works.json`）
 - AIの書き直し（②）、ルートの物語のAI、食事・休憩の場所、時間帯の演出、ボーナススタンプ、「続きは明日」は未実装
 - PWA は manifest だけ。オフラインで動く仕組み（service worker）はまだない

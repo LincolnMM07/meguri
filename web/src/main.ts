@@ -15,16 +15,26 @@ const safeUrl = (u: string) => (/^https?:\/\//i.test(u) ? u : "#");
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const nameOf = (p: { name_ja: string; name_en: string | null }) => (getLang() === "en" ? p.name_en ?? p.name_ja : p.name_ja);
 
-/** 出発地点の候補（東山に歩いて入れる駅と、真ん中の八坂神社） */
-const START_PRESETS = {
-  yasaka: { lat: 35.00369, lon: 135.7785 },       // 八坂神社 西楼門の前
-  gionshijo: { lat: 35.00365, lon: 135.77219 },   // 京阪 祇園四条駅
-  kiyomizugojo: { lat: 34.99573, lon: 135.76882 }, // 京阪 清水五条駅
-  kyoto: { lat: 34.98583, lon: 135.75877 },       // JR 京都駅
-} as const;
-type StartKey = keyof typeof START_PRESETS | "gps" | "map" | "spot";
+/**
+ * 出発地点の候補は、対応している地域の駅（meta.json の starts）。位置は仕入れのときに OpenStreetMap から引いたもの。
+ * "gps"・"map"・"spot" 以外のキーは、その駅のキー
+ */
+type StartKey = string;
+const preset = (key: string) => state.meta?.starts.find((s) => s.key === key);
+
+/** 区画の大きさ（度）。ingest/src/load.ts の CELL と同じ */
+const cellKey = (lat: number, lon: number, size: number) => `${Math.floor(lat / size)}_${Math.floor(lon / size)}`;
+/** これより寄ったら、区画ごとの全部のスポットを読む。引いているときは、人気の上位だけ（overview.json） */
+const DETAIL_ZOOM = 12;
+/** 一度に読む区画の上限（引きすぎたときに、たくさん読まないため） */
+const MAX_CELLS = 48;
 
 const state = {
+  meta: null as api.Meta | null,
+  overview: null as GeoJSON.FeatureCollection<GeoJSON.Point, api.LightProps> | null,
+  /** 読んだ区画のスポット（区画のキー → スポット） */
+  cells: new Map<string, GeoJSON.Feature<GeoJSON.Point, api.SpotProps>[]>(),
+  cellLoading: new Map<string, Promise<void>>(),
   spots: new Map<string, api.SpotProps & { lat: number; lon: number }>(),
   hidden: new Set<string>(),           // "Q123:ja"
   selected: null as string | null,
@@ -34,7 +44,8 @@ const state = {
   /** 現在地を手で決めた（テスト用のタップ）。GPS の更新で上書きしない */
   manualStart: false,
   /** ルートの出発地点。現在地とは別に持つ（家にいても、京都の旅の計画ができるように） */
-  start: { key: "yasaka", lat: START_PRESETS.yasaka.lat, lon: START_PRESETS.yasaka.lon, name: null } as {
+  // 地域の情報を読むまでの仮の値（読んだら、地図の真ん中にいちばん近い駅にする）
+  start: { key: "", lat: 35.004, lon: 135.781, name: null } as {
     key: StartKey; lat: number; lon: number; name: api.Bilingual | null; placeId?: string;
   },
   /** 地図をタップして出発地点を決める待ち */
@@ -70,12 +81,18 @@ geolocate.on("geolocate", (e: GeolocationPosition) => {
 geolocate.on("trackuserlocationstart", () => { state.manualStart = false; });
 
 map.on("load", async () => {
-  const fc = await api.loadSpots();
-  for (const f of fc.features) {
-    const [lon, lat] = f.geometry.coordinates;
-    state.spots.set(f.properties.id, { ...f.properties, lat, lon });
+  try {
+    state.meta = await api.loadMeta();
+    state.overview = await api.loadOverview(state.meta.version);
+  } catch { toast(t("error")); }
+  // 出発地点の仮の値を、地図の真ん中にいちばん近い駅にする
+  if (!state.start.key) {
+    const c = map.getCenter();
+    const s = nearestStart(c.lat, c.lng);
+    if (s) setStart(s.key, s.lat, s.lon, null, false);
   }
-  map.addSource("spots", { type: "geojson", data: fc });
+  renderRoute();
+  map.addSource("spots", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   map.addLayer({
     id: "spots", type: "circle", source: "spots",
     paint: {
@@ -111,7 +128,12 @@ map.on("load", async () => {
   map.addLayer({ id: "start-label", type: "symbol", source: "start",
     layout: { "text-field": "S", "text-size": 12, "text-allow-overlap": true }, paint: { "text-color": "#fff" } });
 
-  map.on("click", "spots", (e: MapLayerMouseEvent) => { if (!state.devPick && !state.pickStart) selectSpot(String(e.features?.[0]?.properties?.id)); });
+  map.on("click", "spots", (e: MapLayerMouseEvent) => {
+    const f = e.features?.[0];
+    if (!f || state.devPick || state.pickStart) return;
+    const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
+    selectSpot(String(f.properties?.id), { lat, lon });
+  });
   map.on("mouseenter", "spots", () => (map.getCanvas().style.cursor = "pointer"));
   map.on("mouseleave", "spots", () => (map.getCanvas().style.cursor = ""));
   map.on("click", (e) => {
@@ -130,7 +152,64 @@ map.on("load", async () => {
   });
 
   api.hidden().then((h) => { h.hidden.forEach((x) => state.hidden.add(`${x.place_id}:${x.lang}`)); renderSpot(); }).catch(() => {});
+  map.on("moveend", refreshSpots);
+  refreshSpots();
 });
+
+// ---- 見ている範囲のスポットだけを読む ----
+/** 区画を1つ読む（同じ区画を2回読まない） */
+function loadCell(key: string): Promise<void> {
+  if (state.cells.has(key) || !state.meta?.cells[key]) return Promise.resolve();
+  let p = state.cellLoading.get(key);
+  if (!p) {
+    p = api.loadCell(key, state.meta.version).then((fc) => {
+      state.cells.set(key, fc.features);
+      for (const f of fc.features) {
+        const [lon, lat] = f.geometry.coordinates;
+        state.spots.set(f.properties.id, { ...f.properties, lat, lon });
+      }
+    }).finally(() => state.cellLoading.delete(key));
+    state.cellLoading.set(key, p);
+  }
+  return p;
+}
+
+/** 地図の今の範囲に入る区画のキー（少し外側まで） */
+function visibleCells(): string[] {
+  if (!state.meta) return [];
+  const size = state.meta.cell;
+  const b = map.getBounds();
+  const keys: string[] = [];
+  for (let y = Math.floor(b.getSouth() / size); y <= Math.floor(b.getNorth() / size); y++) {
+    for (let x = Math.floor(b.getWest() / size); x <= Math.floor(b.getEast() / size); x++) {
+      const k = `${y}_${x}`;
+      if (state.meta.cells[k]) keys.push(k);
+    }
+  }
+  return keys;
+}
+
+let refreshSeq = 0;
+async function refreshSpots() {
+  const src = map.getSource("spots") as GeoJSONSource | undefined;
+  if (!src || !state.meta) return;
+  const seq = ++refreshSeq;
+  const keys = map.getZoom() >= DETAIL_ZOOM ? visibleCells() : [];
+  if (!keys.length || keys.length > MAX_CELLS) {
+    // 引いて見ているとき：人気の上位だけ
+    src.setData(state.overview ?? { type: "FeatureCollection", features: [] });
+    return;
+  }
+  await Promise.all(keys.map((k) => loadCell(k).catch(() => {})));
+  if (seq !== refreshSeq) return; // その間に地図が動いた
+  src.setData({ type: "FeatureCollection", features: keys.flatMap((k) => state.cells.get(k) ?? []) });
+}
+
+/** 地図の真ん中などから、いちばん近い出発地点の駅 */
+function nearestStart(lat: number, lon: number) {
+  const d = (s: { lat: number; lon: number }) => (s.lat - lat) ** 2 + ((s.lon - lon) * 0.82) ** 2;
+  return [...(state.meta?.starts ?? [])].sort((a, b) => d(a) - d(b))[0];
+}
 
 function setMe(lat: number, lon: number) {
   state.me = { lat, lon };
@@ -178,7 +257,14 @@ function bindDevLoc() {
 }
 
 // ---- スポット ----
-function selectSpot(id: string) {
+/**
+ * スポットを開く。まだ読んでいない区画のスポット（検索・ルート・スタンプから開いたとき）は、
+ * 位置から区画を決めて、その区画を読んでから開く
+ */
+async function selectSpot(id: string, pos?: { lat: number; lon: number }) {
+  if (!state.spots.has(id) && pos && state.meta) {
+    try { await loadCell(cellKey(pos.lat, pos.lon, state.meta.cell)); } catch { toast(t("error")); return; }
+  }
   const s = state.spots.get(id);
   if (!s) return;
   state.selected = id;
@@ -274,6 +360,18 @@ const THEME_GROUPS: Array<{ group: Key | null; items: Array<{ value: string; lab
     { value: "tag:amida", label: "theme_amida" },
   ] },
 ];
+/**
+ * そのテーマに合うスポットが、対応している地域に何か所あるか（meta.json の数）。
+ * 少ないテーマは、ルートにならないので出さない
+ */
+const MIN_THEME_SPOTS = 4;
+const KIND_OF_THEME: Record<string, string> = { "神社": "shrine", "お寺": "temple", "美術館": "museum" };
+function themeCount(value: string): number {
+  const m = state.meta;
+  if (!m || !value || value === "歴史") return Infinity;
+  if (value.startsWith("tag:")) return m.tags[value.slice(4)] ?? 0;
+  return m.kinds[KIND_OF_THEME[value]] ?? 0;
+}
 const themeOption = (th: { value: string; label: Key }) =>
   `<option value="${th.value}" ${th.value === form.theme ? "selected" : ""}>${esc(t(th.label))}</option>`;
 
@@ -283,19 +381,9 @@ const themeOption = (th: { value: string; label: Key }) =>
  */
 const MIN_WORK_SPOTS = 3;
 function workThemeOptions(): string {
-  // 作品ごと・種類ごとに、スポットの数を数える
-  const byWork = new Map<string, { type: string; ja: string; en: string | null; n: number }>();
-  const byType = new Map<string, number>();
-  for (const s of state.spots.values()) {
-    const types = new Set<string>();
-    for (const f of s.facts) {
-      if (!f.prop.startsWith("work_") || !f.key) continue;
-      const type = f.prop.slice(5);
-      const w = byWork.get(f.key) ?? { type, ja: f.ja ?? f.key, en: f.en, n: 0 };
-      w.n++; byWork.set(f.key, w); types.add(type);
-    }
-    for (const type of types) byType.set(type, (byType.get(type) ?? 0) + 1);
-  }
+  // 作品ごと・種類ごとの数は、倉庫全体から数えたもの（meta.json）を使う。見ている範囲だけでは数えない
+  const byWork = new Map((state.meta?.works ?? []).map((w) => [w.key, w]));
+  const byType = new Map(["anime", "game"].map((k) => [k, state.meta?.tags[k] ?? 0]));
   const lang = getLang();
   const groups: string[] = [];
   for (const type of ["anime", "game"] as const) {
@@ -317,9 +405,11 @@ function renderRoute() {
   const r = state.routes[state.activeRoute];
   el.innerHTML = `
     <form id="route-form" class="route-form">
-      <label>${esc(t("theme"))}<select name="theme">${THEME_GROUPS.map((g) => g.group
-        ? `<optgroup label="${esc(t(g.group))}">${g.items.map(themeOption).join("")}</optgroup>`
-        : g.items.map(themeOption).join("")).join("")}${workThemeOptions()}</select></label>
+      <label>${esc(t("theme"))}<select name="theme">${THEME_GROUPS.map((g) => {
+        const items = g.items.filter((x) => themeCount(x.value) >= MIN_THEME_SPOTS);
+        if (!items.length) return "";
+        return g.group ? `<optgroup label="${esc(t(g.group))}">${items.map(themeOption).join("")}</optgroup>` : items.map(themeOption).join("");
+      }).join("")}${workThemeOptions()}</select></label>
       <div class="row">
         <label>${esc(t("time"))}<select name="minutes">${[60, 120, 180, 240, 360].map((m) =>
           `<option value="${m}" ${m === form.minutes ? "selected" : ""}>${m >= 60 ? `${m / 60}${lang === "en" ? "h" : "時間"}` : m}</option>`).join("")}</select></label>
@@ -356,25 +446,41 @@ function renderRoute() {
       if (watching && state.me && !state.manualStart) { setStart("gps", state.me.lat, state.me.lon, null); renderRoute(); return; }
       state.waitGpsStart = true; geolocate.trigger(); return;
     }
-    if (key in START_PRESETS) {
-      const p = START_PRESETS[key as keyof typeof START_PRESETS];
+    const p = preset(key);
+    if (p) {
       setStart(key, p.lat, p.lon, null);
       renderRoute();
     }
   });
   el.querySelectorAll<HTMLButtonElement>(".route-tab").forEach((b) => b.addEventListener("click", () => { state.activeRoute = Number(b.dataset.i); drawRoute(); renderRoute(); }));
-  el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => selectSpot(b.dataset.id!)));
+  el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => {
+    const s = r?.stops.find((x) => x.id === b.dataset.id);
+    selectSpot(b.dataset.id!, s);
+  }));
 }
 
-/** 出発地点の選択肢。スポットや地図で選んだときは、その場所も一番上に出す */
+/**
+ * 出発地点の選択肢。駅は地域ごとのまとまりに分け、地図の真ん中に近いまとまりから並べる。
+ * スポットや地図で選んだときは、その場所も一番上に出す
+ */
 function startOptions() {
   const lang = getLang();
-  const keys: StartKey[] = ["yasaka", "gionshijo", "kiyomizugojo", "kyoto", "map", "gps"];
   const cur = state.start;
   const extra = cur.key === "spot" && cur.name ? `<option value="spot" selected>📍 ${esc(cur.name[lang])}</option>`
     : cur.key === "map" ? `<option value="map-picked" selected>📍 ${esc(t("pickedStart"))}</option>`
     : cur.key === "gps" ? `<option value="gps-picked" selected>📍 ${esc(t("start_gps"))}</option>` : "";
-  return extra + keys.map((k) => `<option value="${k}" ${!extra && k === cur.key ? "selected" : ""}>${esc(t(`start_${k}` as Key))}</option>`).join("");
+  const c = map.getCenter();
+  const dist = (s: { lat: number; lon: number }) => (s.lat - c.lat) ** 2 + ((s.lon - c.lng) * 0.82) ** 2;
+  const groups = new Map<string, NonNullable<api.Meta>["starts"]>();
+  for (const s of state.meta?.starts ?? []) {
+    const g = groups.get(s.group_ja) ?? [];
+    g.push(s); groups.set(s.group_ja, g);
+  }
+  const ordered = [...groups.values()].sort((a, b) => Math.min(...a.map(dist)) - Math.min(...b.map(dist)));
+  const stations = ordered.map((g) => `<optgroup label="${esc(lang === "en" ? g[0].group_en : g[0].group_ja)}">${g.map((s) =>
+    `<option value="${esc(s.key)}" ${!extra && s.key === cur.key ? "selected" : ""}>${esc(lang === "en" ? s.en : s.ja)}</option>`).join("")}</optgroup>`).join("");
+  const other = (["map", "gps"] as const).map((k) => `<option value="${k}">${esc(t(`start_${k}`))}</option>`).join("");
+  return extra + stations + `<optgroup label="${esc(t("startOther"))}">${other}</optgroup>`;
 }
 
 function saveForm(f: HTMLFormElement) {
@@ -450,7 +556,10 @@ async function renderStamps() {
     el.innerHTML = `<h3>${esc(t("myStamps"))}</h3>${stamps.length ? `<ul class="stamps">${stamps.map((s) => `
       <li><button class="stop" data-id="${s.place_id}" type="button"><span class="seal">印</span><b>${esc(nameOf(s))}</b>
       <small>${new Date(s.created_at).toLocaleString(getLang() === "en" ? "en-US" : "ja-JP")}</small></button></li>`).join("")}</ul>` : `<p class="muted">${esc(t("noStamps"))}</p>`}`;
-    el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => selectSpot(b.dataset.id!)));
+    el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => {
+      const s = stamps.find((x) => x.place_id === b.dataset.id);
+      selectSpot(b.dataset.id!, s);
+    }));
   } catch { el.innerHTML = `<p class="notice">${esc(t("error"))}</p>`; }
 }
 
@@ -468,7 +577,8 @@ searchInput.addEventListener("input", () => {
       results.innerHTML = rs.length ? rs.slice(0, 8).map((r) => `<button type="button" data-id="${r.id}"><span class="dot" style="background:${KIND_COLOR[r.kind] ?? "#546e7a"}"></span>${esc(nameOf(r))}</button>`).join("") : `<div class="muted pad">—</div>`;
       results.hidden = false;
       results.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.addEventListener("click", () => {
-        results.hidden = true; searchInput.value = ""; selectSpot(b.dataset.id!);
+        results.hidden = true; searchInput.value = "";
+        selectSpot(b.dataset.id!, rs.find((x) => x.id === b.dataset.id));
       }));
     } catch { /* 検索の失敗は静かに無視 */ }
   }, 250);

@@ -2,12 +2,13 @@
  * Meguri の API（Hono）。
  * 今は Node で動かす（server.ts）。AWS に出すときは、同じ app を Lambda で包む（lambda.ts）。
  *
- * 見るだけのもの（地図・スポット・解説）は API を通さず、置いてあるファイル（spots.geojson）を配る。
+ * 見るだけのもの（地図・スポット・解説）は API を通さず、置いてあるファイル（data/ の区画ごとの JSON）を配る。
  * ここにあるのは、その場で計算が必要なものだけ：検索、ルート3案、チェックイン、報告。
  */
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type pg from "pg";
+import { coveredNames } from "../../ingest/src/area.js";
 import { isTagTheme, isWorkTag, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace } from "./route.js";
 
 export type Config = { checkinRadiusM: number };
@@ -112,12 +113,13 @@ export function createApp(db: pg.Pool, config: Config) {
         [lon, lat],
       );
       const nearestKm = Math.round((near.rows[0]?.m ?? 0) / 1000);
+      const area = coveredNames();
       return c.json({
         routes: [],
         outOfArea: { nearestKm },
         notice: {
-          ja: `出発地点の近くには、まだスポットがありません（いちばん近いスポットまで約${nearestKm}km）。めぐりは今、京都・東山だけに対応しています。上の「出発地点」で、駅や八坂神社を選んでください。`,
-          en: `There are no places near your start point yet (the nearest is about ${nearestKm} km away). Meguri currently covers Higashiyama, Kyoto only. Choose a station or Yasaka Shrine under "Start from" above.`,
+          ja: `出発地点の近くには、まだスポットがありません（いちばん近いスポットまで約${nearestKm}km）。めぐりが今対応している地域は、${area.ja}です。上の「出発地点」で、近くの駅を選んでください。`,
+          en: `There are no places near your start point yet (the nearest is about ${nearestKm} km away). Meguri currently covers: ${area.en}. Choose a nearby station under "Start from" above.`,
         },
         estimate: null,
       });
@@ -168,7 +170,8 @@ export function createApp(db: pg.Pool, config: Config) {
     const deviceId = c.req.query("deviceId") ?? "";
     if (!/^[\w-]{8,64}$/.test(deviceId)) return c.json({ error: "deviceId が正しくありません" }, 400);
     const { rows } = await db.query(
-      `SELECT s.place_id, p.name_ja, p.name_en, s.created_at FROM stamps s JOIN places p ON p.id=s.place_id
+      `SELECT s.place_id, p.name_ja, p.name_en, s.created_at,
+              ST_Y(p.geom::geometry) AS lat, ST_X(p.geom::geometry) AS lon FROM stamps s JOIN places p ON p.id=s.place_id
        WHERE s.device_id=$1 ORDER BY s.created_at`,
       [deviceId],
     );

@@ -1,4 +1,4 @@
-// API とのやりとり。見るだけのデータ（spots.geojson）は API を通さず、置いてあるファイルを読む
+// API とのやりとり。見るだけのデータ（data/ の区画ごとの JSON）は API を通さず、置いてあるファイルを読む
 /** url は、公式ページが出典の事実（作品の舞台など）のときだけ入る */
 export type Fact = { prop: string; ja: string | null; en: string | null; ref: boolean; url?: string | null; key?: string | null };
 export type SpotProps = {
@@ -33,7 +33,21 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return json<T>(res);
 }
 
-export const loadSpots = () => fetch("/data/spots.geojson").then(json<GeoJSON.FeatureCollection<GeoJSON.Point, SpotProps>>);
+/** 最初に読む小さなファイル：地域・出発地点・テーマごとの数・区画の一覧（ingest/src/load.ts が書き出す） */
+export type Meta = {
+  version: string; cell: number; total: number;
+  areas: Array<{ id: string; ja: string; en: string; box: { south: number; west: number; north: number; east: number } }>;
+  starts: Array<{ key: string; ja: string; en: string; group_ja: string; group_en: string; lat: number; lon: number }>;
+  kinds: Record<string, number>;
+  tags: Record<string, number>;
+  works: Array<{ key: string; type: string; ja: string; en: string | null; n: number }>;
+  cells: Record<string, number>;
+};
+export type LightProps = Pick<SpotProps, "id" | "name_ja" | "name_en" | "kind" | "popularity">;
+// meta.json は毎回最新を確かめる。ほかのファイルは version つきの URL にして、ブラウザのキャッシュを使う
+export const loadMeta = () => fetch("/data/meta.json", { cache: "no-cache" }).then(json<Meta>);
+export const loadOverview = (v: string) => fetch(`/data/overview.json?v=${v}`).then(json<GeoJSON.FeatureCollection<GeoJSON.Point, LightProps>>);
+export const loadCell = (key: string, v: string) => fetch(`/data/cells/${key}.json?v=${v}`).then(json<GeoJSON.FeatureCollection<GeoJSON.Point, SpotProps>>);
 export const search = (q: string) =>
   fetch(`/api/search?${new URLSearchParams({ q })}`).then(json<{ results: Array<{ id: string; name_ja: string; name_en: string | null; kind: string; lat: number; lon: number }> }>);
 export const planRoutes = (body: { lat: number; lon: number; minutes: number; pace: string; theme: string; avoidCrowds: boolean; startPlaceId?: string | null }) =>
@@ -41,7 +55,7 @@ export const planRoutes = (body: { lat: number; lon: number; minutes: number; pa
 export const checkin = (body: { deviceId: string; placeId: string; lat: number; lon: number }) =>
   post<{ ok: boolean; distanceM: number; radiusM: number; already?: boolean; error?: string }>("/checkin", body);
 export const stamps = (deviceId: string) =>
-  fetch(`/api/stamps?${new URLSearchParams({ deviceId })}`).then(json<{ stamps: Array<{ place_id: string; name_ja: string; name_en: string | null; created_at: string }> }>);
+  fetch(`/api/stamps?${new URLSearchParams({ deviceId })}`).then(json<{ stamps: Array<{ place_id: string; name_ja: string; name_en: string | null; created_at: string; lat: number; lon: number }> }>);
 export const report = (body: { placeId: string; lang: string; reason: string }) => post<{ ok: boolean }>("/reports", body);
 export const hidden = () => fetch("/api/hidden").then(json<{ hidden: Array<{ place_id: string; lang: string }> }>);
 

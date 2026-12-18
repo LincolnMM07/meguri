@@ -178,8 +178,8 @@ export function planRoutes(cands: Candidate[], req: RouteRequest, walk: WalkTime
 }
 
 /**
- * 事実（Wikidata）から決まるテーマ。どれも、東山で4か所以上あることを数えて確かめたものだけ。
- * 名前は画面にも出すので、ここで日英を持つ。
+ * 事実（Wikidata）から決まるテーマ。名前は画面にも出すので、ここで日英を持つ。
+ * 画面に出すかどうかは、地域にある数で決める（load.ts が数えて meta.json に書き、画面は4か所以上のものだけを出す）。
  */
 export const TAG_THEMES = {
   era_heian: { ja: "平安時代までに建てられた場所", en: "Founded by the Heian period" },
