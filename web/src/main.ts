@@ -251,7 +251,10 @@ function showTab(name: string) {
 }
 document.querySelectorAll<HTMLButtonElement>(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab!)));
 
+/** テスト用の項目は、手元で動かしているときか、アドレスに ?debug=1 を付けたときだけ出す */
+const SHOW_DEV = import.meta.env.DEV || new URLSearchParams(location.search).has("debug");
 function devLocButton() {
+  if (!SHOW_DEV) return "";
   return `<button class="link dev" id="dev-loc" type="button">🧪 ${esc(state.devPick ? t("devLocOn") : t("devLoc"))}</button>`;
 }
 function bindDevLoc() {

@@ -49,7 +49,7 @@ const dict = {
   stampOk: { ja: "スタンプを押しました！", en: "Stamp collected!" },
   stampAlready: { ja: "このスタンプは押してあります。", en: "You already have this stamp." },
   stampFar: { ja: "まだ遠いです（あと約{d}m）。{r}m以内に近づいてください。", en: "Too far (about {d} m). Get within {r} m." },
-  needLocation: { ja: "現在地が分かりません。位置情報を許可するか、下の「テスト用」で地図をタップしてください。", en: "Location unknown. Allow location, or use test mode below and tap the map." },
+  needLocation: { ja: "現在地が分かりません。スタンプは、その場所で位置情報を許可すると押せます。", en: "Location unknown. Allow location access at the place to collect the stamp." },
   theme: { ja: "テーマ", en: "Theme" },
   workName: { ja: "作品名から作る（書いたときはテーマより優先）", en: "Or by title (overrides the theme)" },
   workNameHint: { ja: "例：言の葉の庭、羽衣、ラブライブ！", en: "e.g. The Garden of Words" },

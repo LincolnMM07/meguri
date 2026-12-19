@@ -89,7 +89,10 @@ export function templateText(name: { ja: string; en?: string | null }, kind: Kin
 
 /** 観光で訪ねる場所ではないもの（今は無い・閉館した・ふだんの仕事の建物）。地図に入れない理由を返す。文化財の指定があるものは入れる */
 const WORKING_BUILDING = new Set(["放送局", "オフィスビル", "日本の小学校", "日本の中学校", "日本の高等学校", "国立大学", "公共図書館", "研究所", "刑務所", "日本の拘置所"]);
+/** 出来事（事故・合戦・空襲・行事など）。OSM の碑などの点に、出来事の Wikidata の印が付いていることがある */
+const EVENT_TYPE = new Set(["戦闘", "航空事故", "原子力災害", "列車脱線事故", "バス事故", "土砂災害", "年中行事", "市街地空爆"]);
 export function notAVisitPlace(typeLabelsJa: string[], kind: Kind, hasHeritage: boolean): string | null {
+  if (typeLabelsJa.some((x) => EVENT_TYPE.has(x))) return "出来事（場所ではない）";
   if (hasHeritage) return null;
   const t = typeLabelsJa.join(" ");
   if (/廃止された博物館/.test(t)) return "閉館した博物館";

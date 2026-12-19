@@ -23,6 +23,7 @@ import { ACTIVE_AREAS, AREAS } from "./area.js";
 import { CACHE, PROPS } from "./fetch-shared.js";
 import { detectKind, notAVisitPlace, templateText, type Fact, type Kind } from "./templates.js";
 import type { Entity, OsmElement } from "./fetch.js";
+import { ENRICH_WD, type WdExtra } from "./enrich.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "..", "..", "web", "public", "data");
@@ -83,6 +84,9 @@ function best<T extends { rank?: string }>(claims: T[] | undefined): T[] {
   return pref.length ? pref : ok;
 }
 
+/** enrich.ts が取ったもの（なければ空。そのときは終わった記録を外せないので、注意を出す） */
+const ended: Record<string, WdExtra> = existsSync(ENRICH_WD) ? JSON.parse(readFileSync(ENRICH_WD, "utf-8")) : (console.warn("⚠ enrich_wd.json がありません。npm run enrich を先に動かしてください"), {});
+
 /** 仕入れたものから、入れるスポットを決める（倉庫には触らない） */
 function buildPlaces(b: Bundle, seen: Set<string>) {
   const out: PlaceRow[] = [];
@@ -117,16 +121,18 @@ function buildPlaces(b: Bundle, seen: Set<string>) {
 
     const facts: PlaceRow["facts"] = [];
     for (const [pid, prop] of Object.entries(PROPS)) {
+      // 終わった記録（終了時期のあるもの・旧国宝）は使わない。enrich.ts が Wikidata に聞いた結果
+      const endedHere = new Set((ended[qid]?.ended ?? []).filter(([p]) => p === pid).map(([, v]) => (pid === "P571" ? yearOf({ time: `+${v}`, precision: 9 }) : v)));
       for (const c of best(e.claims?.[pid])) {
         if (c.mainsnak.snaktype !== "value") continue; // 「不明」「なし」は使わない
         const v = c.mainsnak.datavalue?.value;
         const hasRef = (c.references?.length ?? 0) > 0;
         if (pid === "P571") {
           const y = yearOf(v);
-          if (y && !facts.some((f) => f.prop === prop && f.value === y)) facts.push({ prop, value: y, label_ja: `${y}年`, label_en: y, has_reference: hasRef });
+          if (y && !endedHere.has(y) && !facts.some((f) => f.prop === prop && f.value === y)) facts.push({ prop, value: y, label_ja: `${y}年`, label_en: y, has_reference: hasRef });
         } else {
           const id = (v as { id?: string })?.id;
-          if (!id || facts.some((f) => f.prop === prop && f.value === id)) continue;
+          if (!id || endedHere.has(id) || facts.some((f) => f.prop === prop && f.value === id)) continue;
           const l = b.labels[id] ?? {};
           // 日本語の名前がない項目は、ただの ID になってしまうので使わない
           if (!l.ja) continue;
@@ -396,6 +402,9 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
   rmSync(join(OUT, "spots.geojson"), { force: true });
   // 作品の舞台の確かめ（works.ts）で使う、ID と名前の一覧
   writeFileSync(PLACES_INDEX, JSON.stringify(Object.fromEntries(rows.map((r) => [r.id, r.name_ja]))));
+  // enrich.ts が Wikipedia の冒頭の文を取るための、記事名の一覧
+  const title = (u: string | null) => (u ? decodeURIComponent(u.split("/wiki/")[1] ?? "").replace(/_/g, " ") : undefined);
+  writeFileSync(join(CACHE, "places_titles.json"), JSON.stringify(Object.fromEntries(rows.map((r) => [r.id, { ja: title(r.jawiki), en: title(r.enwiki) }]))));
   const kb = (n: number) => `${Math.round(n / 1024)}KB`;
   console.log(`配るファイルを書き出しました：${rows.length} 件、区画 ${cells.size} 個（合計 ${kb(cellBytes)}、いちばん大きい区画 ${kb(maxCell)}）、全体図 ${kb(Buffer.byteLength(ov))}`);
   writeFileSync(join(CACHE, "export_stats.json"), JSON.stringify({ places: rows.length, cells: cells.size, cellBytes, maxCellBytes: maxCell, overviewBytes: Buffer.byteLength(ov), overviewFeatures: [...overview.values()].flat().length, tags: meta.tags, kinds: kindCount, works: meta.works }, null, 2));

@@ -18,6 +18,7 @@ test("名前が違うときは OSM の印を渡さないので、Wikidata の分
   assert.equal(notAVisitPlace(["日本の城", "破壊・解体された建築物または構造物"], "castle", false), null);
   assert.equal(notAVisitPlace(["刑務所", "破壊・解体された建築物または構造物"], "spot", false), "今は無い建物");
   assert.equal(notAVisitPlace(["放送局"], "spot", false), "ふだんの仕事の建物");
+  assert.equal(notAVisitPlace(["名数2", "市街地空爆"], "spot", false), "出来事（場所ではない）");
   assert.equal(notAVisitPlace(["日本の小学校", "震災遺構"], "spot", false), null);
   assert.equal(notAVisitPlace(["日本の小学校"], "spot", true), null);
   assert.equal(detectKind(["砂州"], { religion: "shinto" }), "shrine");

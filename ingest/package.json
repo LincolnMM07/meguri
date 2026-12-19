@@ -7,6 +7,7 @@
     "load": "tsx src/load.ts",
     "schema": "tsx src/apply-schema.ts",
     "works": "tsx src/works.ts",
+    "enrich": "tsx src/enrich.ts",
     "typecheck": "tsc -p .",
     "test": "tsx --test src/*.test.ts"
   },
