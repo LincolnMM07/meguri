@@ -96,6 +96,18 @@ export const stamps = (deviceId: string) =>
 export const report = (body: { placeId: string; lang: string; reason: string }) => post<{ ok: boolean }>("/reports", body);
 export const hidden = () => fetch("/api/hidden").then(json<{ hidden: Array<{ place_id: string; lang: string }> }>);
 
+// ---- ユーザーが登録した聖地 ----
+export type UserSpot = { id: number; work_key: string; work_name: string; name: string; episode: string | null; lat: number; lon: number; created_at: string; mine: boolean; here: number; my_vote: "here" | "not" | null };
+export type SeichiWork = { k: string; ja: string; y: string; a?: string[] };
+export const seichiWorks = () => fetch("/api/seichi-works").then(json<{ works: SeichiWork[] }>);
+export const userSpots = (bbox: number[], deviceId: string) =>
+  fetch(`/api/user-spots?${new URLSearchParams({ bbox: bbox.map((x) => x.toFixed(5)).join(","), deviceId })}`).then(json<{ spots: UserSpot[] }>);
+export const addUserSpot = (body: { deviceId: string; workKey: string; name: string; episode?: string; lat: number; lon: number }) =>
+  post<{ ok?: boolean; id?: number; already?: number; error?: string }>("/user-spots", body);
+export const voteUserSpot = (id: number, body: { deviceId: string; vote: "here" | "not"; lat: number; lon: number }) =>
+  post<{ ok?: boolean; already?: boolean; hidden?: boolean; distanceM?: number; radiusM?: number; error?: string }>(`/user-spots/${id}/vote`, body);
+export const reportUserSpot = (id: number, reason: string) => post<{ ok: boolean }>(`/user-spots/${id}/report`, { reason });
+
 /** 端末ごとの ID（ログインは後で。今はこれでスタンプを記録する） */
 export function deviceId(): string {
   let id = localStorage.getItem("meguri.device");

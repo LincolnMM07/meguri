@@ -10,12 +10,19 @@ import { cors } from "hono/cors";
 import type pg from "pg";
 import { coveredNames } from "../../ingest/src/area.js";
 import worksJson from "../../ingest/data/works.json" with { type: "json" };
+import seichiWorksJson from "../../ingest/data/seichi_works.json" with { type: "json" };
+import { USER_SPOT, REPORT_REASONS, cleanName, hideByVotes } from "./userspots.js";
 import { haversineM, WORK_TYPES, isTagTheme, isWorkTag, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace } from "./route.js";
 
 export type Config = { checkinRadiusM: number };
 
 /** 作品名を比べやすくする（全角半角・大文字小文字・空白・記号の違いをなくす） */
 const normWork = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s・!！?？。、「」『』〈〉()（）~〜\-－\ufeff]/g, "");
+/** 聖地を登録するときに選べる作品 */
+const SEICHI_WORKS = (() => {
+  const list = (seichiWorksJson as { works: Array<{ k: string; ja: string; y: string; a?: string[] }> }).works;
+  return { list, byKey: new Map(list.map((w) => [w.k, w])) };
+})();
 /** 作品の別名（works.json の aliases） */
 const WORK_ALIASES: Record<string, string[]> = Object.fromEntries(
   Object.entries((worksJson as { works: Record<string, { aliases?: string[] }> }).works).map(([k, w]) => [k, w.aliases ?? []]),
@@ -353,6 +360,82 @@ export function createApp(db: pg.Pool, config: Config) {
       [deviceId],
     );
     return c.json({ stamps: rows });
+  });
+
+  // ---- ユーザーが登録する聖地 ----
+  // 登録も「ここだった・違った」も、現地にいる人だけ。確認する人がいないので、報告1件か「違った」2件ですぐ隠す
+  app.get("/seichi-works", (c) => {
+    c.header("Cache-Control", "public, max-age=3600");
+    return c.json({ works: SEICHI_WORKS.list });
+  });
+
+  app.get("/user-spots", async (c) => {
+    const b = String(c.req.query("bbox") ?? "").split(",").map(Number);
+    if (b.length !== 4 || !b.every(Number.isFinite) || b[2] - b[0] > 2 || b[3] - b[1] > 2) return c.json({ spots: [] });
+    const deviceId = String(c.req.query("deviceId") ?? "");
+    const { rows } = await db.query(
+      `SELECT s.id, s.work_key, s.work_name, s.name, s.episode, ST_Y(s.geom::geometry) AS lat, ST_X(s.geom::geometry) AS lon, s.created_at,
+              (s.device_id = $5) AS mine,
+              (SELECT count(*) FROM user_spot_votes v WHERE v.spot_id=s.id AND v.vote='here')::int AS here,
+              (SELECT vote FROM user_spot_votes v WHERE v.spot_id=s.id AND v.device_id=$5) AS my_vote
+       FROM user_spots s
+       WHERE s.status='active' AND s.geom && ST_MakeEnvelope($1,$2,$3,$4,4326)::geography
+       ORDER BY s.created_at DESC LIMIT 300`,
+      [b[0], b[1], b[2], b[3], deviceId],
+    );
+    return c.json({ spots: rows });
+  });
+
+  app.post("/user-spots", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const lat = num(body.lat), lon = num(body.lon);
+    const deviceId = String(body.deviceId ?? "");
+    const work = SEICHI_WORKS.byKey.get(String(body.workKey ?? ""));
+    const name = cleanName(body.name, USER_SPOT.maxName);
+    const episode = body.episode ? cleanName(body.episode, USER_SPOT.maxEpisode) : null;
+    if (!/^[\w-]{8,64}$/.test(deviceId) || !isLat(lat) || !isLon(lon)) return c.json({ error: "bad" }, 400);
+    if (!work) return c.json({ error: "work" }, 400);
+    if (!name || (body.episode && !episode)) return c.json({ error: "name" }, 400);
+    const today = await db.query(`SELECT count(*)::int AS n FROM user_spots WHERE device_id=$1 AND created_at > now() - interval '24 hours'`, [deviceId]);
+    if (today.rows[0].n >= USER_SPOT.perDay) return c.json({ error: "limit" }, 429);
+    const pt = "ST_SetSRID(ST_MakePoint($2,$3),4326)::geography";
+    const dup = await db.query(`SELECT id FROM user_spots WHERE status='active' AND work_key=$1 AND ST_DWithin(geom, ${pt}, ${USER_SPOT.dupM}) LIMIT 1`, [work.k, lon, lat]);
+    if (dup.rows[0]) return c.json({ ok: false, already: dup.rows[0].id });
+    const ins = await db.query(
+      `INSERT INTO user_spots (work_key, work_name, name, episode, geom, device_id) VALUES ($1,$4,$5,$6,${pt},$7) RETURNING id`,
+      [work.k, lon, lat, work.ja, name, episode, deviceId],
+    );
+    return c.json({ ok: true, id: ins.rows[0].id });
+  });
+
+  app.post("/user-spots/:id/vote", async (c) => {
+    const id = Number(c.req.param("id"));
+    const body = await c.req.json().catch(() => ({}));
+    const lat = num(body.lat), lon = num(body.lon);
+    const deviceId = String(body.deviceId ?? "");
+    const vote = body.vote === "here" ? "here" : body.vote === "not" ? "not" : null;
+    if (!Number.isInteger(id) || !vote || !/^[\w-]{8,64}$/.test(deviceId) || !isLat(lat) || !isLon(lon)) return c.json({ error: "bad" }, 400);
+    const { rows } = await db.query(
+      `SELECT device_id, round(ST_Distance(geom, ST_SetSRID(ST_MakePoint($2,$3),4326)::geography))::int AS d FROM user_spots WHERE id=$1 AND status='active'`,
+      [id, lon, lat],
+    );
+    if (!rows[0]) return c.json({ error: "gone" }, 404);
+    if (rows[0].device_id === deviceId) return c.json({ error: "own" }, 400);
+    if (rows[0].d > USER_SPOT.radiusM) return c.json({ ok: false, distanceM: rows[0].d, radiusM: USER_SPOT.radiusM });
+    const ins = await db.query(`INSERT INTO user_spot_votes (spot_id, device_id, vote) VALUES ($1,$2,$3) ON CONFLICT (spot_id, device_id) DO NOTHING`, [id, deviceId, vote]);
+    const n = await db.query(`SELECT count(*) FILTER (WHERE vote='not')::int AS not FROM user_spot_votes WHERE spot_id=$1`, [id]);
+    if (hideByVotes(n.rows[0].not)) await db.query(`UPDATE user_spots SET status='hidden' WHERE id=$1`, [id]);
+    return c.json({ ok: true, already: ins.rowCount === 0, hidden: hideByVotes(n.rows[0].not) });
+  });
+
+  app.post("/user-spots/:id/report", async (c) => {
+    const id = Number(c.req.param("id"));
+    const body = await c.req.json().catch(() => ({}));
+    const reason = (REPORT_REASONS as readonly string[]).includes(body.reason) ? String(body.reason) : null;
+    if (!Number.isInteger(id) || !reason) return c.json({ error: "bad" }, 400);
+    const r = await db.query(`UPDATE user_spots SET status='hidden' WHERE id=$1 RETURNING id`, [id]);
+    if (r.rows[0]) await db.query(`INSERT INTO user_spot_reports (spot_id, reason) VALUES ($1,$2)`, [id, reason]);
+    return c.json({ ok: true });
   });
 
   /** 間違いの報告：すぐに解説を非表示にする（確認する人がいないので、安全な側に倒す） */

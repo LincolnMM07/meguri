@@ -40,6 +40,11 @@ const state = {
   selected: null as string | null,
   /** 本当の現在地（スタンプにだけ使う）。テスト用のタップでも決められる */
   me: null as { lat: number; lon: number } | null,
+  /** ユーザーが登録した聖地（見えている範囲の分） */
+  userSpots: new Map<number, api.UserSpot>(),
+  selectedUser: null as number | null,
+  /** 聖地を登録する画面を開いているか */
+  registering: false,
   devPick: false,
   /** 現在地を手で決めた（テスト用のタップ）。GPS の更新で上書きしない */
   manualStart: false,
@@ -82,6 +87,14 @@ const geolocate = new maplibregl.GeolocateControl({ positionOptions: { enableHig
 map.addControl(geolocate, "top-right");
 geolocate.on("geolocate", (e: GeolocationPosition) => {
   if (!state.devPick && !state.manualStart) state.me = { lat: e.coords.latitude, lon: e.coords.longitude };
+  // 聖地を登録する画面や、登録された聖地の画面は、現在地がわかったら作り直す（ボタンが押せるようになる）
+  // 入力中の文字が消えないように、変わったときだけ作り直す
+  if (state.registering && !document.querySelector("#us-form")) renderSpot();
+  else if (state.selectedUser != null) {
+    const u = state.userSpots.get(state.selectedUser);
+    const near = !!(u && state.me && metersTo(state.me, u) <= 100);
+    if (near !== !!document.querySelector("#us-yes:not([disabled])") && document.querySelector("#us-yes")) renderSpot();
+  }
   if (state.waitGpsStart) {
     state.waitGpsStart = false;
     setStart("gps", e.coords.latitude, e.coords.longitude, null, false);
@@ -129,6 +142,13 @@ map.on("load", async () => {
   map.addLayer({ id: "route-num", type: "symbol", source: "route", filter: ["==", "$type", "Point"],
     layout: { "text-field": ["get", "n"], "text-size": 12, "text-allow-overlap": true },
     paint: { "text-color": "#fff" } });
+  // ユーザーが登録した聖地（名所とは見た目を変える：ピンクの丸に星）
+  map.addSource("user-spots", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id: "user-spots", type: "circle", source: "user-spots",
+    paint: { "circle-color": "#e0457b", "circle-radius": 9, "circle-stroke-color": "#fff", "circle-stroke-width": 2, "circle-opacity": 0.85 } });
+  map.addLayer({ id: "user-spots-star", type: "symbol", source: "user-spots",
+    layout: { "text-field": "★", "text-size": 11, "text-allow-overlap": true }, paint: { "text-color": "#fff" } });
+  refreshUserSpots();
   map.addSource("me", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   map.addLayer({ id: "me", type: "circle", source: "me",
     paint: { "circle-color": "#1a73e8", "circle-radius": 8, "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
@@ -147,6 +167,14 @@ map.on("load", async () => {
     const cell = f.properties?.cell as string | undefined;
     selectSpot(String(f.properties?.id), { lat, lon }, cell);
   });
+  map.on("click", "user-spots", (e: MapLayerMouseEvent) => {
+    const f = e.features?.[0];
+    if (!f || state.devPick || state.pickStart) return;
+    e.originalEvent.stopPropagation();
+    selectUserSpot(Number(f.properties?.id));
+  });
+  map.on("mouseenter", "user-spots", () => (map.getCanvas().style.cursor = "pointer"));
+  map.on("mouseleave", "user-spots", () => (map.getCanvas().style.cursor = ""));
   map.on("mouseenter", "spots", () => (map.getCanvas().style.cursor = "pointer"));
   map.on("mouseleave", "spots", () => (map.getCanvas().style.cursor = ""));
   map.on("click", (e) => {
@@ -166,6 +194,7 @@ map.on("load", async () => {
 
   api.hidden().then((h) => { h.hidden.forEach((x) => state.hidden.add(`${x.place_id}:${x.lang}`)); renderSpot(); }).catch(() => {});
   map.on("moveend", refreshSpots);
+  map.on("moveend", refreshUserSpots);
   // 「地図で見ている場所」でめぐるときは、地図を動かすと、めぐる場所の名前も変わる
   map.on("moveend", () => { const l = document.querySelector("#area-label"); if (l && state.area === "map") l.textContent = areaLabel(); });
   refreshSpots();
@@ -279,13 +308,147 @@ function bindDevLoc() {
  * スポットを開く。まだ読んでいない区画のスポット（検索・ルート・スタンプから開いたとき）は、
  * 位置から区画を決めて、その区画を読んでから開く
  */
+// ---- ユーザーが登録した聖地 ----
+const USER_SPOT_ZOOM = 11;
+let userSeq = 0;
+async function refreshUserSpots() {
+  const src = map.getSource("user-spots") as GeoJSONSource | undefined;
+  if (!src) return;
+  if (map.getZoom() < USER_SPOT_ZOOM) { src.setData({ type: "FeatureCollection", features: [] }); return; }
+  const b = map.getBounds();
+  const seq = ++userSeq;
+  try {
+    const { spots } = await api.userSpots([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], api.deviceId());
+    if (seq !== userSeq) return;
+    state.userSpots = new Map(spots.map((x) => [x.id, x]));
+    src.setData({ type: "FeatureCollection", features: spots.map((x) => ({ type: "Feature" as const, properties: { id: x.id }, geometry: { type: "Point" as const, coordinates: [x.lon, x.lat] } })) });
+  } catch { /* 出せなくても、ほかの地図は使える */ }
+}
+function selectUserSpot(id: number) {
+  const u = state.userSpots.get(id);
+  if (!u) return;
+  state.selected = null; state.selectedUser = id; state.registering = false;
+  const wide = window.innerWidth >= 820;
+  map.easeTo({ center: [u.lon, u.lat], zoom: Math.max(map.getZoom(), 15.5), duration: 600, offset: wide ? [190, 0] : [0, -window.innerHeight * 0.22] });
+  showTab("spot");
+  renderSpot();
+}
+const metersTo = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => {
+  const p = Math.PI / 180;
+  return 6371000 * 2 * Math.asin(Math.sqrt(Math.sin((b.lat - a.lat) * p / 2) ** 2 + Math.cos(a.lat * p) * Math.cos(b.lat * p) * Math.sin((b.lon - a.lon) * p / 2) ** 2));
+};
+function renderUserSpot(el: HTMLElement, u: api.UserSpot) {
+  const near = state.me ? metersTo(state.me, u) <= 100 : false;
+  el.innerHTML = `
+    <div class="spot-head">
+      <span class="kind" style="background:#e0457b">★ ${esc(t("us_label"))}</span>
+      <h2>${esc(u.name)}</h2>
+      <div class="muted">${esc(u.work_name)}${u.episode ? `・${esc(u.episode)}` : ""}</div>
+    </div>
+    <p class="notice">${esc(t("us_note"))}</p>
+    ${u.here ? `<p><b>${u.here}</b> ${esc(t("us_here"))}</p>` : ""}
+    ${u.mine ? `<p class="muted">${esc(t("us_mine"))}</p>`
+      : u.my_vote ? `<p class="muted">${esc(t("us_voted"))}</p>`
+      : `<div class="actions">
+          <button class="btn primary" id="us-yes" type="button" ${near ? "" : "disabled"}>👍 ${esc(t("us_yes"))}</button>
+          <button class="btn ghost" id="us-no" type="button" ${near ? "" : "disabled"}>👎 ${esc(t("us_no"))}</button>
+        </div>${near ? "" : `<p class="muted small">${esc(t("us_onlyNear"))}</p>`}`}
+    <details class="facts"><summary>${esc(t("us_report"))}</summary>
+      <div class="chips">${["private", "forbidden", "wrong", "bad_name"].map((r) => `<button class="chip" type="button" data-reason="${r}">${esc(t(`us_r_${r}` as Key))}</button>`).join("")}</div>
+    </details>
+    ${devLocButton()}`;
+  const vote = async (v: "here" | "not") => {
+    if (!state.me) return;
+    try {
+      const r = await api.voteUserSpot(u.id, { deviceId: api.deviceId(), vote: v, lat: state.me.lat, lon: state.me.lon });
+      if (r.ok === false && r.distanceM != null) { toast(t("us_far").replace("{d}", String(r.distanceM))); return; }
+      if (r.error) { toast(t("error")); return; }
+      toast(t("us_voted"));
+      if (r.hidden) state.selectedUser = null;
+      await refreshUserSpots();
+      renderSpot();
+    } catch { toast(t("error")); }
+  };
+  document.querySelector("#us-yes")?.addEventListener("click", () => vote("here"));
+  document.querySelector("#us-no")?.addEventListener("click", () => vote("not"));
+  el.querySelectorAll<HTMLButtonElement>("[data-reason]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      await api.reportUserSpot(u.id, b.dataset.reason!);
+      toast(t("us_reported"));
+      state.selectedUser = null;
+      await refreshUserSpots();
+      renderSpot();
+    } catch { toast(t("error")); }
+  }));
+  bindDevLoc();
+}
+/** 登録できる作品の一覧（はじめて開いたときに読む） */
+let seichiWorks: api.SeichiWork[] | null = null;
+const normW = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s!！?？☆★△・:：〜~\-ー'"「」『』()（）]/g, "");
+function renderRegister(el: HTMLElement) {
+  const me = state.me;
+  el.innerHTML = `<h3>${esc(t("us_addTitle"))}</h3>
+    ${!me ? `<p class="notice">${esc(t("us_needGps"))}</p><button class="btn primary wide" id="us-gps" type="button">📍 ${esc(t("us_useGps"))}</button>`
+    : `<form id="us-form" class="route-form">
+      <p class="muted small">📍 ${me.lat.toFixed(5)}, ${me.lon.toFixed(5)}</p>
+      <label>${esc(t("us_work"))}</label>
+      <input id="us-work-q" type="search" maxlength="60" placeholder="${esc(t("us_workHint"))}" autocomplete="off"/>
+      <input type="hidden" name="workKey"/>
+      <div id="us-work-hits"></div>
+      <label>${esc(t("us_name"))}<input name="name" maxlength="40" required placeholder="${esc(t("us_nameHint"))}"/></label>
+      <label>${esc(t("us_ep"))}<input name="episode" maxlength="20" placeholder="${esc(t("us_epHint"))}"/></label>
+      <p class="notice small">${esc(t("us_rules"))}</p>
+      <button class="btn primary wide" type="submit">${esc(t("us_send"))}</button>
+    </form>`}
+    <button class="btn ghost wide" id="us-cancel" type="button">${esc(t("us_cancel"))}</button>
+    ${devLocButton()}`;
+  bindDevLoc();
+  $("#us-cancel").addEventListener("click", () => { state.registering = false; renderSpot(); });
+  document.querySelector("#us-gps")?.addEventListener("click", () => geolocate.trigger());
+  const f = document.querySelector("#us-form") as HTMLFormElement | null;
+  if (!f || !me) return;
+  const q = $("#us-work-q") as HTMLInputElement;
+  const hits = $("#us-work-hits");
+  const show = async () => {
+    seichiWorks ??= (await api.seichiWorks().catch(() => ({ works: [] }))).works;
+    const n = normW(q.value);
+    (f.querySelector("input[name=workKey]") as HTMLInputElement).value = "";
+    if (!n) { hits.innerHTML = ""; return; }
+    const list = seichiWorks.filter((w) => [w.ja, ...(w.a ?? [])].some((x) => normW(x).includes(n)) || w.y.replace(/\s/g, "").includes(n)).slice(0, 8);
+    hits.innerHTML = list.length ? list.map((w) => `<button class="geo-hit" type="button" data-k="${esc(w.k)}"><b>${esc(w.ja)}</b></button>`).join("") : `<p class="muted small">${esc(t("us_workNone"))}</p>`;
+    hits.querySelectorAll<HTMLButtonElement>(".geo-hit").forEach((b) => b.addEventListener("click", () => {
+      const w = seichiWorks!.find((x) => x.k === b.dataset.k)!;
+      (f.querySelector("input[name=workKey]") as HTMLInputElement).value = w.k;
+      q.value = w.ja;
+      hits.innerHTML = "";
+    }));
+  };
+  q.addEventListener("input", show);
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(f);
+    const workKey = String(fd.get("workKey") ?? "");
+    if (!workKey) { toast(t("us_workNone")); q.focus(); return; }
+    try {
+      const r = await api.addUserSpot({ deviceId: api.deviceId(), workKey, name: String(fd.get("name") ?? ""), episode: String(fd.get("episode") ?? "") || undefined, lat: me.lat, lon: me.lon });
+      if (r.ok) {
+        toast(t("us_done"));
+        state.registering = false;
+        await refreshUserSpots();
+        if (r.id) selectUserSpot(r.id); else renderSpot();
+      } else if (r.already) { toast(t("us_dup")); await refreshUserSpots(); selectUserSpot(r.already); }
+      else toast(t(r.error === "limit" ? "us_limit" : r.error === "name" ? "us_badName" : r.error === "work" ? "us_workNone" : "error"));
+    } catch { toast(t("error")); }
+  });
+}
+
 async function selectSpot(id: string, pos?: { lat: number; lon: number }, cell?: string) {
   if (!state.spots.has(id) && (pos || cell) && state.meta) {
     try { await loadCell(cell ?? cellKey(pos!.lat, pos!.lon, state.meta.cell)); } catch { toast(t("error")); return; }
   }
   const s = state.spots.get(id);
   if (!s) return;
-  state.selected = id;
+  state.selected = id; state.selectedUser = null; state.registering = false;
   // スマホでは下にパネルがあるので、スポットが見える位置（画面の上寄り）に動かす
   const wide = window.innerWidth >= 820;
   map.easeTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), 15.5), duration: 600,
@@ -296,8 +459,16 @@ async function selectSpot(id: string, pos?: { lat: number; lon: number }, cell?:
 
 function renderSpot() {
   const el = $("#panel-spot");
+  if (state.registering) { renderRegister(el); return; }
+  const u = !state.selected && state.selectedUser != null ? state.userSpots.get(state.selectedUser) : null;
+  if (u) { renderUserSpot(el, u); return; }
   const s = state.selected ? state.spots.get(state.selected) : null;
-  if (!s) { el.innerHTML = `<p class="muted">${esc(t("pickSpot"))}</p>${devLocButton()}`; bindDevLoc(); return; }
+  if (!s) {
+    el.innerHTML = `<p class="muted">${esc(t("pickSpot"))}</p>
+      <button class="btn ghost wide" id="us-add" type="button">★ ${esc(t("us_add"))}</button>${devLocButton()}`;
+    $("#us-add").addEventListener("click", () => { state.registering = true; state.selectedUser = null; renderSpot(); });
+    bindDevLoc(); return;
+  }
   const lang = getLang();
   const isHidden = state.hidden.has(`${s.id}:${lang}`);
   const text = lang === "en" ? s.text_en : s.text_ja;

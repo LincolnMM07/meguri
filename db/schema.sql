@@ -87,3 +87,38 @@ ALTER TABLE facts   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE texts   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE stamps  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE reports ENABLE ROW LEVEL SECURITY;
+
+-- ユーザーが登録した聖地（現地にいる人だけが登録できる）。ほかのサイトのデータは入れない
+-- places とはつながない（倉庫の入れ直しで消えないように）
+CREATE TABLE IF NOT EXISTS user_spots (
+  id         SERIAL PRIMARY KEY,
+  work_key   TEXT NOT NULL,          -- 作品（seichi_works.json の k）
+  work_name  TEXT NOT NULL,
+  name       TEXT NOT NULL,          -- 場所の名前（40字まで）
+  episode    TEXT,                   -- 何話・何巻（任意、20字まで）
+  geom       GEOGRAPHY(Point, 4326) NOT NULL,  -- 登録した人の現在地
+  device_id  TEXT NOT NULL,
+  status     TEXT NOT NULL DEFAULT 'active',   -- active / hidden
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS user_spots_geom ON user_spots USING GIST (geom);
+CREATE INDEX IF NOT EXISTS user_spots_device ON user_spots (device_id, created_at);
+-- 「ここだった」「違った」（現地 100m 以内でだけ。1台につき1回）
+CREATE TABLE IF NOT EXISTS user_spot_votes (
+  id         SERIAL PRIMARY KEY,
+  spot_id    INT NOT NULL REFERENCES user_spots(id) ON DELETE CASCADE,
+  device_id  TEXT NOT NULL,
+  vote       TEXT NOT NULL,          -- here / not
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (spot_id, device_id)
+);
+-- 報告（1件で、すぐ隠す）
+CREATE TABLE IF NOT EXISTS user_spot_reports (
+  id         SERIAL PRIMARY KEY,
+  spot_id    INT NOT NULL REFERENCES user_spots(id) ON DELETE CASCADE,
+  reason     TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE user_spots        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_spot_votes   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_spot_reports ENABLE ROW LEVEL SECURITY;

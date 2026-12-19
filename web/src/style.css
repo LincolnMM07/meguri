@@ -129,3 +129,9 @@ details.more > summary { cursor: pointer; color: var(--accent); font-size: 13px;
 details.more select { width: 100%; }
 .route-form input[name=work] { width: 100%; margin: 0 0 4px; }
 .route-form .btn.wide + .btn.wide { margin-top: 6px; }
+
+/* ユーザーが登録した聖地 */
+#us-work-hits .geo-hit { width: 100%; }
+#panel-spot label { display: block; margin: 8px 0 4px; font-size: 14px; }
+#panel-spot label input, #us-work-q { width: 100%; margin-top: 4px; }
+.btn[disabled] { opacity: 0.45; cursor: not-allowed; }
