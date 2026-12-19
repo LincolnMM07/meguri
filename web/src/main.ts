@@ -285,7 +285,9 @@ function renderSpot() {
   const lang = getLang();
   const isHidden = state.hidden.has(`${s.id}:${lang}`);
   const text = lang === "en" ? s.text_en : s.text_ja;
-  const facts = s.facts.filter((f) => (lang === "en" ? f.en : f.ja));
+  // 作品名は固有の名前なので、英語名がなければ日本語名のまま出す（ほかの事実は英語名があるものだけ）
+  const factLabel = (f: (typeof s.facts)[number]) => (lang === "en" ? f.en ?? (f.prop.startsWith("work_") ? f.ja : null) : f.ja);
+  const facts = s.facts.filter((f) => factLabel(f));
   const wiki = lang === "en" && s.enwiki ? s.enwiki : s.jawiki;
   el.innerHTML = `
     <div class="spot-head">
@@ -300,7 +302,7 @@ function renderSpot() {
       ${isHidden ? "" : `<button class="btn ghost" id="btn-report" type="button">${esc(t("report"))}</button>`}
     </div>
     ${facts.length && !isHidden ? `<details class="facts"><summary>${esc(t("facts"))}</summary><dl>${facts.map((f) => `
-      <dt>${esc(t(`prop_${f.prop}` as Key))}</dt><dd>${esc((lang === "en" ? f.en : f.ja) ?? "")}${f.url
+      <dt>${esc(t(`prop_${f.prop}` as Key))}</dt><dd>${esc(factLabel(f) ?? "")}${f.url
         ? ` <a class="ref-link" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(t("officialSource"))}</a>`
         : f.ref ? ` <span class="ref" title="${esc(t("refMark"))}">✓</span>` : ""}</dd>`).join("")}</dl></details>` : ""}
     <p class="sources">${esc(t("sources"))}：<a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a> ・ <a href="${esc(s.wikidata)}" target="_blank" rel="noopener">Wikidata</a></p>
