@@ -14,7 +14,7 @@ import { WORK_TYPES, isTagTheme, isWorkTag, parseTheme, planRoutes, tagsOf, TAG_
 export type Config = { checkinRadiusM: number };
 
 /** 作品名を比べやすくする（全角半角・大文字小文字・空白・記号の違いをなくす） */
-const normWork = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s・!！?？。、「」『』〈〉()（）~〜\-－]/g, "");
+const normWork = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s・!！?？。、「」『』〈〉()（）~〜\-－\ufeff]/g, "");
 /** 作品名から作るルートで、その作品の場所に付ける印（ふつうのテーマとは別） */
 const WORK_SEARCH_TAG = "work:search";
 const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
@@ -83,6 +83,7 @@ export function createApp(db: pg.Pool, config: Config) {
     // 作品名から作る：書かれた名前に合う作品を、倉庫の事実（公式ページか Wikidata で確かめたもの）から探す。外のサイトには問い合わせない
     const workText = String(body.work ?? "").trim().slice(0, 60);
     let workKeys: Set<string> | null = null;
+    let workNotice: { ja: string; en: string } | null = null;
     if (workText) {
       const n = normWork(workText);
       const all = (await db.query(`SELECT DISTINCT value, label_ja FROM facts WHERE status='active' AND prop LIKE 'work\\_%'`)).rows as Array<{ value: string; label_ja: string }>;
@@ -95,6 +96,9 @@ export function createApp(db: pg.Pool, config: Config) {
           en: `No work named "${workText}" yet (Meguri only uses works whose locations are recorded on official pages or Wikidata).` } });
       }
       workKeys = new Set(hit.map((w) => w.value));
+      // 名前の一部で合ったときは、どの作品を使ったかを伝える
+      const names = [...new Set(hit.map((w) => w.label_ja))];
+      if (!exact.length) workNotice = { ja: `「${workText}」に合う作品：${names.join("・")}`, en: `Works matching "${workText}": ${names.join(", ")}` };
     }
 
     // 歩いて行ける範囲（使える時間の半分で往復できる距離）の候補を、倉庫から取る
@@ -163,7 +167,9 @@ export function createApp(db: pg.Pool, config: Config) {
     const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: workKeys ? null : theme.kinds, tag: workKeys ? WORK_SEARCH_TAG : tag, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds) });
     return c.json({
       routes,
-      notice: routes.length === 0 && (theme.kinds || tag)
+      notice: workKeys && routes.length
+        ? workNotice ?? { ja: `「${workText}」の舞台・ロケ地をめぐります。出典は各スポットの「事実」から開けます。`, en: `Visiting the places of "${workText}". Open the source from "Facts" on each place.` }
+        : routes.length === 0 && (theme.kinds || tag || workKeys)
         ? { ja: "出発地点から歩ける範囲に、このテーマに合うスポットが足りませんでした。出発地点か時間を変えてみてください。", en: "Not enough places for this theme within walking range. Try another start point or more time." }
         : tag && isTagTheme(tag) && !WORK_TYPES.includes(tag)
           ? { ja: `「${TAG_THEMES[tag].ja}」は、Wikidata の事実（出典つき）から選んでいます。くわしくは各スポットの「事実」を見てください。`, en: `"${TAG_THEMES[tag].en}" is chosen from sourced Wikidata facts. See "Facts" on each place.` }
