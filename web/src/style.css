@@ -111,3 +111,21 @@ button, input, select { font: inherit; color: inherit; }
 .geo-row input { flex: 1; min-width: 0; }
 .geo-hit { display: block; width: 100%; text-align: left; border: 1px solid #ddd; background: #fff; border-radius: 8px; padding: 6px 8px; margin: 0 0 4px; cursor: pointer; }
 .geo-hit small { display: block; color: var(--muted); font-size: 11px; }
+
+/* ルートの画面：① どこをめぐる？ ② 何を見たい？ ③ 何時間？ */
+.cond { margin: 0 0 10px; }
+.cond > summary { cursor: pointer; list-style: none; padding: 4px 0 8px; display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+.cond > summary::-webkit-details-marker { display: none; }
+.cond-sum { font-size: 14px; font-weight: 600; }
+.cond-edit { font-size: 13px; color: var(--accent); white-space: nowrap; text-decoration: underline; }
+.route-form h3.q { font-size: 15px; margin: 12px 0 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.chip { border: 1px solid #ccc; background: #fff; border-radius: 999px; padding: 7px 12px; font-size: 14px; cursor: pointer; color: inherit; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.area-now { font-size: 13px; margin: 2px 0 4px; color: var(--muted); }
+.area-now b { color: inherit; }
+details.more { margin: 0 0 8px; font-size: 14px; }
+details.more > summary { cursor: pointer; color: var(--accent); font-size: 13px; margin: 0 0 6px; }
+details.more select { width: 100%; }
+.route-form input[name=work] { width: 100%; margin: 0 0 4px; }
+.route-form .btn.wide + .btn.wide { margin-top: 6px; }

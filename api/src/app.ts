@@ -9,7 +9,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type pg from "pg";
 import { coveredNames } from "../../ingest/src/area.js";
-import { WORK_TYPES, isTagTheme, isWorkTag, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace } from "./route.js";
+import { haversineM, WORK_TYPES, isTagTheme, isWorkTag, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace } from "./route.js";
 
 export type Config = { checkinRadiusM: number };
 
@@ -71,6 +71,25 @@ export function createApp(db: pg.Pool, config: Config) {
       geoCache.set(q, results);
       return c.json({ results });
     } catch { return c.json({ results: [], error: "busy" }); }
+  });
+
+  // テーマ（または作品名）に合う場所を、全国から人気の順に 20か所（旅の前に、行き先を選ぶため）
+  app.get("/theme-top", async (c) => {
+    const themeText = String(c.req.query("theme") ?? "").slice(0, 100);
+    const rawTag = themeText.startsWith("tag:") ? themeText.slice(4) : "";
+    const tag = isTagTheme(rawTag) || isWorkTag(rawTag) ? rawTag : null;
+    const kinds = tag ? null : parseTheme(themeText).kinds;
+    const rows = (await db.query(
+      `SELECT ${CAND_COLS} FROM places p WHERE p.status='active' AND p.kind <> 'roadside' ORDER BY p.popularity DESC LIMIT 4000`,
+    )).rows;
+    const results = rows.filter((r) => {
+      const tags = tagsOf({
+        founded: Number(r.founded_n) === 1 ? r.founded : null, heritage: r.heritage_q, partOf: r.part_of, deity: r.deity, kind: r.kind, types: r.types,
+        works: (r.works as string[]).map((x) => { const [type, key] = x.split(":"); return { type, key }; }),
+      });
+      return tag ? tags.includes(tag) : kinds ? kinds.includes(r.kind) : true;
+    }).slice(0, 20).map((r) => ({ id: r.id, name_ja: r.name_ja, name_en: r.name_en, kind: r.kind, lat: r.lat, lon: r.lon }));
+    return c.json({ results });
   });
 
   app.get("/search", async (c) => {
@@ -171,6 +190,8 @@ export function createApp(db: pg.Pool, config: Config) {
     let cands = await fetchCands(lat, lon);
     /** 出発地点を自動で変えたとき、画面に伝える（作品の場所から始める） */
     let startUsed: { lat: number; lon: number; name_ja: string; name_en: string | null; id: string } | null = null;
+    /** 作品の場所が遠かったので、出発地点を作品の場所に動かした */
+    let workMoved = false;
     // 作品名から作るとき、歩ける範囲にその作品の場所がなければ、出発地点にいちばん近い、その作品の場所から始める
     if (workKeys && !cands.some((x) => x.tags?.includes(WORK_SEARCH_TAG))) {
       const p0 = (await db.query(
@@ -181,7 +202,19 @@ export function createApp(db: pg.Pool, config: Config) {
       )).rows[0];
       if (p0) {
         startUsed = { lat: p0.lat, lon: p0.lon, name_ja: p0.name_ja, name_en: p0.name_en, id: p0.id };
-        lat = p0.lat; lon = p0.lon; startPlaceId = null;
+        lat = p0.lat; lon = p0.lon; startPlaceId = null; workMoved = true;
+        cands = await fetchCands(lat, lon);
+      }
+    }
+    // 地域で選んだとき（地図で見ている場所・地名で探した場所）は、出発地点を選ばなくてよい。
+    // その地域で、テーマに合う名所のうち「人気 ÷ (1 + 真ん中からの km)」がいちばん大きいところから始める
+    if (body.startAt === "spot" && !startUsed) {
+      const fitsTheme = (x: Candidate) => (workKeys ? x.tags?.includes(WORK_SEARCH_TAG) : tag ? x.tags?.includes(tag) : theme.kinds ? theme.kinds.includes(x.kind) : true);
+      const center = { lat, lon };
+      const best = cands.filter(fitsTheme).map((x) => ({ x, score: (x.popularity + 1) / (1 + haversineM(center, x) / 1000) })).sort((a, b) => b.score - a.score)[0]?.x;
+      if (best) {
+        startUsed = { lat: best.lat, lon: best.lon, name_ja: best.name_ja, name_en: best.name_en, id: best.id };
+        lat = best.lat; lon = best.lon; startPlaceId = null;
         cands = await fetchCands(lat, lon);
       }
     }
@@ -221,11 +254,11 @@ export function createApp(db: pg.Pool, config: Config) {
       });
     }
 
-    const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: workKeys ? null : theme.kinds, tag: workKeys ? WORK_SEARCH_TAG : tag, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds) });
+    const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: workKeys ? null : theme.kinds, tag: workKeys ? WORK_SEARCH_TAG : tag, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds), first: startUsed?.id ?? null });
     const suggest = routes.length === 0 && (tag || theme.kinds) ? await suggestNear() : [];
     return c.json({
       routes, suggest, startUsed,
-      notice: startUsed && routes.length
+      notice: workMoved && startUsed && routes.length
         ? { ja: `出発地点の近くに「${workText}」の場所がないので、いちばん近い「${startUsed.name_ja}」から始めます。`, en: `No places for "${workText}" near your start, so the route starts at ${startUsed.name_en ?? startUsed.name_ja}, the nearest one.` }
         : workKeys && routes.length
         ? workNotice ?? { ja: `「${workText}」の舞台・ロケ地をめぐります。出典は各スポットの「事実」から開けます。`, en: `Visiting the places of "${workText}". Open the source from "Facts" on each place.` }

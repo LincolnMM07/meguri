@@ -74,7 +74,7 @@ export const search = (q: string) =>
   fetch(`/api/search?${new URLSearchParams({ q })}`).then(json<{ results: Array<{ id: string; name_ja: string; name_en: string | null; kind: string; lat: number; lon: number }> }>);
 export const geocode = (q: string) =>
   fetch(`/api/geocode?${new URLSearchParams({ q })}`).then(json<{ results: Array<{ name: string; detail: string; lat: number; lon: number }>; error?: string }>);
-export const planRoutes = (body: { lat: number; lon: number; minutes: number; pace: string; theme: string; work?: string; avoidCrowds: boolean; startPlaceId?: string | null }) =>
+export const planRoutes = (body: { lat: number; lon: number; minutes: number; pace: string; theme: string; work?: string; avoidCrowds: boolean; startPlaceId?: string | null; startAt?: "spot" }) =>
   post<{
     routes: Route[]; notice: Bilingual | null; estimate: Bilingual | null; outOfArea?: { nearestKm: number }; error?: string;
     /** 歩ける範囲にないときの、近い順の場所 */
@@ -82,7 +82,9 @@ export const planRoutes = (body: { lat: number; lon: number; minutes: number; pa
     /** 作品の場所から始めるために、出発地点を変えたとき */
     startUsed?: { id: string; name_ja: string; name_en: string | null; lat: number; lon: number } | null;
   }>("/routes", body);
-export type Suggest = { id: string; name_ja: string; name_en: string | null; lat: number; lon: number; km: number };
+export type Suggest = { id: string; name_ja: string; name_en: string | null; lat: number; lon: number; km: number | null };
+export const themeTop = (theme: string) =>
+  fetch(`/api/theme-top?${new URLSearchParams({ theme })}`).then(json<{ results: Array<{ id: string; name_ja: string; name_en: string | null; kind: string; lat: number; lon: number }> }>);
 export const checkin = (body: { deviceId: string; placeId: string; lat: number; lon: number }) =>
   post<{ ok: boolean; distanceM: number; radiusM: number; already?: boolean; error?: string }>("/checkin", body);
 export const stamps = (deviceId: string) =>

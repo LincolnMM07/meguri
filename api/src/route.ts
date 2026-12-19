@@ -24,6 +24,7 @@ export type RouteRequest = {
   tag?: string | null;       // 事実から決まるテーマ。指定があれば、そのタグを持つスポットだけを使う
   historyBoost: boolean;     // 「歴史」のテーマなら、年や文化財の事実があるスポットを上げる
   avoidCrowds: boolean;
+  first?: string | null;     // 必ず1番目に寄る名所（地域や作品から自動で選んだ始めの名所）
 };
 export type Variant = "classic" | "hidden" | "relaxed";
 export type Stop = { id: string; name_ja: string; name_en: string | null; kind: Kind; lat: number; lon: number; arriveMin: number; stayMin: number };
@@ -77,13 +78,16 @@ export function buildRoute(cands: Candidate[], req: RouteRequest, variant: Varia
   const stayFactor = STAY_FACTOR[req.pace] * (variant === "relaxed" ? 1.5 : 1);
   const stay = (c: Candidate) => Math.round(STAY_MIN[c.kind] * stayFactor);
   // ゆったりコースは、途中で30分の休憩を取る前提で、使える時間を減らす
-  const budget = req.minutes - (variant === "relaxed" && req.minutes >= 150 ? 30 : 0);
+  // 始めの名所が決まっているとき（地域で選んだとき）は、そこを必ず1番目にして、残りをそこから組む
+  const firstC = req.first ? cands.find((c) => c.id === req.first) : undefined;
+  const origin: LatLon = firstC ?? req.start;
+  const budget = req.minutes - (variant === "relaxed" && req.minutes >= 150 ? 30 : 0) - (firstC ? stay(firstC) + walk(req.start, firstC).minutes : 0);
   const maxPop = Math.max(0, ...cands.map((c) => c.popularity));
   const score = new Map(cands.map((c) => [c.id, scoreOf(c, req, variant, maxPop) * (penalty.get(c.id) ?? 1)]));
   // 計算を軽くするため、点数の高い60件までに絞る
   // テーマがあるときは、テーマに合うスポットだけを使う。足りなくても、関係のないスポットで埋めない
   const base = cands.filter((c) => (!req.kinds || req.kinds.includes(c.kind)) && (!req.tag || (c.tags ?? []).includes(req.tag)));
-  const pool = [...base].filter((c) => (score.get(c.id) ?? 0) > 0.05)
+  const pool = [...base].filter((c) => c !== firstC && (score.get(c.id) ?? 0) > 0.05)
     .sort((a, b) => (score.get(b.id)! - score.get(a.id)!)).slice(0, 60);
 
   let order: Candidate[] = [];
@@ -93,7 +97,7 @@ export function buildRoute(cands: Candidate[], req: RouteRequest, variant: Varia
     for (const c of pool) {
       if (order.includes(c)) continue;
       for (let pos = 0; pos <= order.length; pos++) {
-        const prev: LatLon = pos === 0 ? req.start : order[pos - 1];
+        const prev: LatLon = pos === 0 ? origin : order[pos - 1];
         const next = order[pos];
         const delta = walk(prev, c).minutes + stay(c) + (next ? walk(c, next).minutes - walk(prev, next).minutes : 0);
         if (total + delta > budget) continue;
@@ -103,23 +107,25 @@ export function buildRoute(cands: Candidate[], req: RouteRequest, variant: Varia
     }
     if (!best) break;
     order.splice(best.pos, 0, best.c);
-    order = twoOpt(req.start, order, walk);
-    total = pathTime(req.start, order, walk, stay);
+    order = twoOpt(origin, order, walk);
+    total = pathTime(origin, order, walk, stay);
   }
-  if (order.length === 0) return null;
+  if (order.length === 0 && !firstC) return null;
 
   // 物語のある順番：時代順にしても時間が15%以内しか増えず、時間内に収まるなら時代順にする
   let chronological = false;
   if (order.length >= 3 && order.every((c) => c.founded != null)) {
     const chrono = [...order].sort((a, b) => a.founded! - b.founded!);
-    const t = pathTime(req.start, chrono, walk, stay);
-    if (t <= budget && t <= total * 1.15) { order = chrono; total = t; chronological = true; }
+    const t = pathTime(origin, chrono, walk, stay);
+    // 始めの名所が決まっているときは、それがいちばん古いときだけ「古い順」と言える
+    const firstOk = !firstC || (firstC.founded != null && firstC.founded <= chrono[0].founded!);
+    if (firstOk && t <= budget && t <= total * 1.15) { order = chrono; total = t; chronological = true; }
   }
 
   const stops: Stop[] = [];
   const legs: Leg[] = [];
   let clock = 0, walkMin = 0, prev: LatLon & { id?: string } = req.start;
-  for (const c of order) {
+  for (const c of firstC ? [firstC, ...order] : order) {
     const w = walk(prev, c);
     clock += w.minutes; walkMin += w.minutes;
     legs.push({ from: prev.id ?? "start", to: c.id, walkMin: Math.round(w.minutes), distanceM: Math.round(w.meters) });

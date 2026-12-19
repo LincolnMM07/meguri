@@ -84,3 +84,18 @@ test("テーマを指定したら、テーマに合うスポットだけを選�
   // 季節の一覧
   assert.ok(tagsOf({ founded: null, heritage: [], partOf: ["日本さくら名所100選"], deity: [], works: [] }).includes("sakura100"));
 });
+
+test("始めの名所を決めたら、どの案もそこが1番目になる", () => {
+  const routes = planRoutes(cands, { start: { lat: 35.0270, lon: 135.7982 }, minutes: 180, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: false, first: "Q5" });
+  assert.ok(routes.length > 0);
+  for (const r of routes) {
+    assert.equal(r.stops[0].id, "Q5");
+    assert.ok(r.totalMin <= 180, `${r.variant} ${r.totalMin}`);
+  }
+});
+
+test("始めの名所が古くないときは「古い順」と言わない", () => {
+  // Q5（1490年）から始めると、ほかの名所（778年など）のほうが古い
+  const routes = planRoutes(cands, { start: { lat: 35.0270, lon: 135.7982 }, minutes: 360, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: false, first: "Q5" });
+  for (const r of routes) assert.equal(r.chronological, false);
+});
