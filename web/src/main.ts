@@ -657,6 +657,7 @@ function areaLabel(): string {
     return s ? `${lang === "en" ? s.en : s.ja}${t("around")}` : t("area_map");
   }
   if (state.area === "gps") return t("area_gps");
+  if (state.area === "exact" && !state.firstId && state.start.name) return `${state.start.name[lang]}${t("walkFrom")}`;
   return state.start.name ? `${state.start.name[lang]}${state.area === "place" ? t("around") : ""}` : t("area_map");
 }
 function timeLabel(m: number) { return getLang() === "en" ? `${m / 60}h` : `${m / 60}時間`; }
@@ -713,6 +714,7 @@ function renderRoute() {
       <div class="route-tabs" id="route-result">${state.routes.map((x, i) => `<button class="route-tab ${i === state.activeRoute ? "active" : ""}" data-i="${i}" style="--c:${ROUTE_COLOR[x.variant]}" type="button">${esc(x.title[lang])}<small>${x.stops.length}${lang === "en" ? " stops" : "か所"}・${fmtMin(x.totalMin)}</small></button>`).join("")}</div>
       ${r ? `<div class="route-detail">
         <p class="text">${esc(r.story[lang])}</p>
+        ${r.legs[0]?.walkMin > 0 && state.start.name ? `<p class="start-row">🚩 ${esc(t("startLabel"))}：<b>${esc(state.start.name[lang])}</b></p>` : ""}
         <ol class="stops">${r.stops.map((s, i) => `
           <li>${r.legs[i].walkMin > 0 ? `<span class="leg">🚶 ${esc(t("walk"))} ${r.legs[i].walkMin}${esc(t("minutes"))}</span>` : `<span class="leg">🚩 ${esc(t("startHereLabel"))}</span>`}
             <button class="stop" data-id="${s.id}" type="button"><b>${i + 1}. ${esc(nameOf(s))}</b>
@@ -766,8 +768,10 @@ function renderRoute() {
         : `<p class="muted small">${esc(t("geoNone"))}</p>`;
       box.querySelectorAll<HTMLButtonElement>(".geo-hit").forEach((b) => b.addEventListener("click", () => {
         const x = hits[Number(b.dataset.i)];
-        state.area = "place";
+        // 選んだ駅・地名・名所から歩き始める（その場所を出発地点にする）
+        state.area = "exact";
         setStart("spot", x.lat, x.lon, { ja: x.name, en: x.name });
+        state.firstId = null;
         renderRoute();
       }));
     } catch { box.innerHTML = `<p class="muted small">${esc(t("geoBusy"))}</p>`; }

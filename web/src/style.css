@@ -143,3 +143,4 @@ details.more select { width: 100%; }
 #panel-spot .btn.wide + .btn.wide { margin-top: 8px; }
 #route-reset { margin: 0 0 10px; }
 #search-results small.pref { margin-left: auto; padding-left: 8px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.start-row { margin: 8px 0 4px; font-size: 14px; }

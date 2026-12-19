@@ -112,6 +112,7 @@ const dict = {
   stay: { ja: "滞在", en: "stay" },
   openMaps: { ja: "Googleマップで道順を見る", en: "Open walking directions in Google Maps" },
   startLabel: { ja: "出発地点", en: "Start from" },
+  walkFrom: { ja: "から歩く", en: " (walk from here)" },
   startOther: { ja: "ほかの決め方", en: "Other" },
   start_map: { ja: "地図をタップして選ぶ…", en: "Tap the map to choose…" },
   start_gps: { ja: "現在地", en: "My location" },
