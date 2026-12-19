@@ -9,12 +9,17 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type pg from "pg";
 import { coveredNames } from "../../ingest/src/area.js";
+import worksJson from "../../ingest/data/works.json" with { type: "json" };
 import { haversineM, WORK_TYPES, isTagTheme, isWorkTag, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace } from "./route.js";
 
 export type Config = { checkinRadiusM: number };
 
 /** 作品名を比べやすくする（全角半角・大文字小文字・空白・記号の違いをなくす） */
 const normWork = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s・!！?？。、「」『』〈〉()（）~〜\-－\ufeff]/g, "");
+/** 作品の別名（works.json の aliases） */
+const WORK_ALIASES: Record<string, string[]> = Object.fromEntries(
+  Object.entries((worksJson as { works: Record<string, { aliases?: string[] }> }).works).map(([k, w]) => [k, w.aliases ?? []]),
+);
 /** 作品名から作るルートで、その作品の場所に付ける印（ふつうのテーマとは別） */
 const WORK_SEARCH_TAG = "work:search";
 /** 住所検索の結果を覚えておく（同じ言葉で何度も聞かない）と、最後に聞いた時刻 */
@@ -150,8 +155,10 @@ export function createApp(db: pg.Pool, config: Config) {
     if (workText) {
       const n = normWork(workText);
       const all = (await db.query(`SELECT DISTINCT value, label_ja FROM facts WHERE status='active' AND prop LIKE 'work\\_%'`)).rows as Array<{ value: string; label_ja: string }>;
-      const exact = all.filter((w) => normWork(w.label_ja) === n);
-      const near = n.length >= 2 ? all.filter((w) => normWork(w.label_ja).includes(n)) : [];
+      // 作品の名前と、別名（Wikidata の別名など。例：SLAM DUNK → スラムダンク）の両方で探す
+      const namesOf = (w: { value: string; label_ja: string }) => [w.label_ja, ...(WORK_ALIASES[w.value] ?? [])].map(normWork);
+      const exact = all.filter((w) => namesOf(w).includes(n));
+      const near = n.length >= 2 ? all.filter((w) => namesOf(w).some((x) => x.includes(n))) : [];
       const hit = exact.length ? exact : near;
       if (!hit.length) {
         return c.json({ routes: [], estimate: null, notice: {
@@ -169,6 +176,8 @@ export function createApp(db: pg.Pool, config: Config) {
     const reachM = Math.min((speedKmh * 1000 * minutes) / 60 / 2, 6000);
     // スポットから出発するときは、そのスポットを立ち寄り先に入れない（出発地点として、もういるので）
     let startPlaceId = typeof body.startPlaceId === "string" ? body.startPlaceId : null;
+    /** 必ず1番目に寄る名所（一覧から選んだ場所・作品の場所に、近くの名所を足すとき） */
+    const firstReq = typeof body.firstPlaceId === "string" && /^Q\d+$/.test(body.firstPlaceId) ? body.firstPlaceId : null;
     const toCand = (r: Record<string, any>): Candidate => {
       // 年に諸説あるものは、時代順の並べ替えにも時代のテーマにも使わない
       const founded = Number(r.founded_n) === 1 ? r.founded : null;
@@ -254,7 +263,7 @@ export function createApp(db: pg.Pool, config: Config) {
       });
     }
 
-    const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: workKeys ? null : theme.kinds, tag: workKeys ? WORK_SEARCH_TAG : tag, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds), first: startUsed?.id ?? null });
+    const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: workKeys ? null : theme.kinds, tag: workKeys ? WORK_SEARCH_TAG : tag, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds), first: startUsed?.id ?? firstReq });
     const suggest = routes.length === 0 && (tag || theme.kinds) ? await suggestNear() : [];
     return c.json({
       routes, suggest, startUsed,

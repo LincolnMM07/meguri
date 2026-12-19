@@ -64,6 +64,8 @@ const state = {
    * gps＝現在地から歩く、exact＝選んだ名所から始める（名所の「ここから出発」・近い順や全国の一覧から選んだとき）
    */
   area: "map" as "map" | "place" | "gps" | "exact",
+  /** 必ず1番目に寄る名所（一覧から選んだ場所など） */
+  firstId: null as string | null,
 };
 
 // ---- 地図 ----
@@ -527,6 +529,7 @@ function renderRoute() {
             <a class="food-link" href="${esc(foodLink(s.lat, s.lon))}" target="_blank" rel="noopener" title="${esc(t("findFood"))}">🍴 ${esc(t("foodShort"))}</a></li>`).join("")}</ol>
         <p class="muted small">⚠ ${esc(state.routeEstimate?.[lang] ?? "")}</p>
         <a class="btn ghost wide" target="_blank" rel="noopener" href="${esc(mapsLink(r))}">${esc(t("openMaps"))}</a>
+        ${form.work && r.stops.length < 3 ? `<button class="btn ghost wide" id="btn-addnear" type="button">➕ ${esc(t("addNearby"))}</button>` : ""}
       </div>` : ""}` : ""}`;
   const f = $("#route-form") as HTMLFormElement;
   const setHidden = (name: string, v: string) => ((f.querySelector(`input[name=${name}]`) as HTMLInputElement).value = v);
@@ -602,9 +605,21 @@ function renderRoute() {
     saveForm(f);
     state.area = "exact";
     setStart("spot", x.lat, x.lon, { ja: x.name_ja, en: x.name_en ?? x.name_ja });
+    state.firstId = x.id;
     renderRoute();
     doPlan($("#route-form") as HTMLFormElement);
   }));
+  // 作品の場所が少ないとき：作品の場所を1番目にしたまま、近くの名所も足して作り直す
+  document.querySelector("#btn-addnear")?.addEventListener("click", () => {
+    const first = r?.stops[0];
+    if (!first) return;
+    form.work = ""; form.theme = "";
+    state.area = "exact";
+    setStart("spot", first.lat, first.lon, { ja: first.name_ja, en: first.name_en ?? first.name_ja }, false);
+    state.firstId = first.id;
+    renderRoute();
+    doPlan($("#route-form") as HTMLFormElement);
+  });
   el.querySelectorAll<HTMLButtonElement>(".route-tab").forEach((b) => b.addEventListener("click", () => { state.activeRoute = Number(b.dataset.i); drawRoute(); renderRoute(); }));
   el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => {
     const s = r?.stops.find((x) => x.id === b.dataset.id);
@@ -682,7 +697,7 @@ async function doPlan(f: HTMLFormElement) {
     const c = map.getCenter();
     const where = state.area === "map" ? { lat: c.lat, lon: c.lng, startPlaceId: null, startAt: "spot" as const }
       : state.area === "place" ? { lat: state.start.lat, lon: state.start.lon, startPlaceId: null, startAt: "spot" as const }
-      : { lat: state.start.lat, lon: state.start.lon, startPlaceId: state.start.placeId ?? null };
+      : { lat: state.start.lat, lon: state.start.lon, startPlaceId: state.start.placeId ?? null, firstPlaceId: state.area === "exact" ? state.firstId : null };
     applyResult(await api.planRoutes({ ...where, ...form }));
   } catch { toast(t("error")); renderRoute(); }
 }
@@ -692,7 +707,7 @@ function applyResult(res: Awaited<ReturnType<typeof api.planRoutes>>) {
   if (res.error) { toast(res.error); renderRoute(); return; }
   const area = state.area;
   // その地域の名所から始めたとき・作品の場所から始めたときは、地図の出発地点もそこに動かす
-  if (res.startUsed) setStart("spot", res.startUsed.lat, res.startUsed.lon, { ja: res.startUsed.name_ja, en: res.startUsed.name_en ?? res.startUsed.name_ja }, false);
+  if (res.startUsed) { setStart("spot", res.startUsed.lat, res.startUsed.lon, { ja: res.startUsed.name_ja, en: res.startUsed.name_en ?? res.startUsed.name_ja }, false); state.firstId = res.startUsed.id; }
   state.area = area === "map" && res.startUsed ? "place" : area;
   state.routes = res.routes; state.activeRoute = 0;
   state.routeNotice = res.notice; state.routeEstimate = res.estimate; state.suggest = res.suggest ?? []; state.suggestTitle = null;

@@ -74,7 +74,7 @@ export const search = (q: string) =>
   fetch(`/api/search?${new URLSearchParams({ q })}`).then(json<{ results: Array<{ id: string; name_ja: string; name_en: string | null; kind: string; lat: number; lon: number }> }>);
 export const geocode = (q: string) =>
   fetch(`/api/geocode?${new URLSearchParams({ q })}`).then(json<{ results: Array<{ name: string; detail: string; lat: number; lon: number }>; error?: string }>);
-export const planRoutes = (body: { lat: number; lon: number; minutes: number; pace: string; theme: string; work?: string; avoidCrowds: boolean; startPlaceId?: string | null; startAt?: "spot" }) =>
+export const planRoutes = (body: { lat: number; lon: number; minutes: number; pace: string; theme: string; work?: string; avoidCrowds: boolean; startPlaceId?: string | null; startAt?: "spot"; firstPlaceId?: string | null }) =>
   post<{
     routes: Route[]; notice: Bilingual | null; estimate: Bilingual | null; outOfArea?: { nearestKm: number }; error?: string;
     /** 歩ける範囲にないときの、近い順の場所 */
