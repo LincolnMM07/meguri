@@ -83,6 +83,8 @@ geolocate.on("trackuserlocationstart", () => { state.manualStart = false; });
 map.on("load", async () => {
   try {
     state.meta = await api.loadMeta();
+    // 一覧を読む前にスタンプの画面を開いていたら、100名城の数を出すために作り直す
+    if (!$("#panel-stamps").hidden) renderStamps();
     state.overview = await api.loadOverview(state.meta.version);
   } catch { toast(t("error")); }
   // 出発地点の仮の値を、地図の真ん中にいちばん近い駅にする
@@ -564,7 +566,11 @@ async function renderStamps() {
   el.innerHTML = `<h3>${esc(t("myStamps"))}</h3><p class="muted">…</p>`;
   try {
     const { stamps } = await api.stamps(api.deviceId());
-    el.innerHTML = `<h3>${esc(t("myStamps"))}</h3>${stamps.length ? `<ul class="stamps">${stamps.map((s) => `
+    // 100名城などの一覧ごとに、いくつ集めたか（分母は地図にあるものの数）
+    const got = new Set(stamps.map((s) => s.place_id));
+    const lists = Object.entries(state.meta?.lists ?? {}).map(([k, ids]) => `
+      <li><b>${esc(t(`theme_${k}` as Key))}</b>：${ids.filter((id) => got.has(id)).length}／${ids.length}${esc(t("listUnit"))}</li>`).join("");
+    el.innerHTML = `<h3>${esc(t("myStamps"))}</h3>${lists ? `<ul class="lists">${lists}</ul><p class="muted small">${esc(t("listNote"))}</p>` : ""}${stamps.length ? `<ul class="stamps">${stamps.map((s) => `
       <li><button class="stop" data-id="${s.place_id}" type="button"><span class="seal">印</span><b>${esc(nameOf(s))}</b>
       <small>${new Date(s.created_at).toLocaleString(getLang() === "en" ? "en-US" : "ja-JP")}</small></button></li>`).join("")}</ul>` : `<p class="muted">${esc(t("noStamps"))}</p>`}`;
     el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => {

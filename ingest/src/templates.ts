@@ -93,12 +93,13 @@ export function detectKind(typeLabelsJa: string[], osmTags: Record<string, strin
   const religion = osmTags.religion;
   // グスク：沖縄の城（首里城など）。「城」の字を含まない
   if (/城|グスク/.test(t)) return "castle";
-  // 道の駅・温泉・足湯（Wikidata の種類の名前で決める。地図ファイルにはほとんど Wikidata の印がないので、Wikidata の一覧から足している）
-  if (/道の駅/.test(t)) return "roadside";
-  if (/温泉|足湯/.test(t) && !/寺|神社/.test(t)) return "onsen";
   if (/寺|院|仏教/.test(t) || religion === "buddhist") return "temple";
   if (/神社|神宮|大社|稲荷|八幡|天満宮/.test(t) || religion === "shinto") return "shrine";
   if (/庭園|公園/.test(t) || osmTags.leisure === "garden") return "garden";
   if (/博物館|美術館|資料館/.test(t) || osmTags.tourism === "museum" || osmTags.tourism === "gallery") return "museum";
+  // 道の駅・温泉・足湯（Wikidata の種類の名前で決める）。公園・博物館でもあるもの（瀬戸大橋記念公園など）は、
+  // 歩いて回れるので、上の公園・博物館のほうを先にする（道の駅は歩くルートに入れないため）
+  if (/道の駅/.test(t)) return "roadside";
+  if (/温泉|足湯/.test(t)) return "onsen";
   return "spot";
 }

@@ -98,6 +98,8 @@ const dict = {
   startHere: { ja: "ここから出発", en: "Start here" },
   noRoute: { ja: "時間内に回れるスポットが見つかりませんでした。時間を増やすか、出発地点を変えてください。", en: "No places fit in this time. Try more time or another start point." },
   myStamps: { ja: "集めたスタンプ", en: "Your stamps" },
+  listUnit: { ja: "城", en: " castles" },
+  listNote: { ja: "分母は、めぐりの地図にある城の数です（日本100名城：駿府城・上田城・高遠城は城跡公園として地図にあるため97城。続日本100名城：Wikidata に載っている71城のうち、地図にある67城）。", en: "Counts only castles on Meguri's map (Sunpu, Ueda and Takato are on the map as castle-ruin parks, so the 100 Fine Castles list shows 97; the sequel list shows the 67 of the 71 castles listed on Wikidata that are on the map)." },
   noStamps: { ja: "まだスタンプはありません。スポットの近くで「スタンプを押す」を押してください。", en: "No stamps yet. Visit a place and tap “Get stamp”." },
   devLoc: { ja: "テスト用：地図をタップした場所を現在地にする", en: "Test mode: tap the map to set your location" },
   devLocOn: { ja: "地図をタップして現在地を決めてください", en: "Tap the map to set your location" },

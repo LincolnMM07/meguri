@@ -305,6 +305,9 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
   const fby = new Map<string, typeof fr>();
   for (const f of fr) { const l = fby.get(f.place_id) ?? []; l.push(f); fby.set(f.place_id, l); }
   const tagCount: Record<string, number> = {};
+  // スタンプで「何城集めたか」を数える一覧（地図にある城の ID）
+  const LIST_TAGS = ["meijo100", "meijo100_zoku"];
+  const lists: Record<string, string[]> = {};
   const kindCount: Record<string, number> = {};
   const workCount = new Map<string, { key: string; type: string; ja: string; en: string | null; n: number }>();
   for (const r of rows) {
@@ -321,6 +324,7 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
       types: fs.filter((f) => f.prop === "type").map((f) => f.label_ja ?? ""),
     });
     for (const t of tags) tagCount[t] = (tagCount[t] ?? 0) + 1;
+    for (const k of LIST_TAGS) if (tags.includes(k)) (lists[k] ??= []).push(r.id);
     for (const f of fs.filter((x) => x.prop.startsWith("work_"))) {
       const w = workCount.get(f.value) ?? { key: f.value, type: f.prop.slice(5), ja: f.label_ja, en: null, n: 0 };
       w.n++; workCount.set(f.value, w);
@@ -380,6 +384,7 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
     kinds: kindCount,
     tags: Object.fromEntries(Object.keys(TAG_THEMES).map((k) => [k, tagCount[k] ?? 0])),
     works: [...workCount.values()].sort((a, b) => b.n - a.n),
+    lists,
     cells: Object.fromEntries([...cells].map(([k, fs]) => [k, fs.length])),
   };
   writeFileSync(join(OUT, "meta.json"), JSON.stringify(meta));

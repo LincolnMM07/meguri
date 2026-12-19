@@ -11,5 +11,7 @@ test("名前が違うときは OSM の印を渡さないので、Wikidata の分
   assert.equal(detectKind(["道の駅"], {}), "roadside");
   assert.equal(detectKind(["温泉"], {}), "onsen");
   assert.equal(detectKind(["寺院", "温泉"], {}), "temple");
+  assert.equal(detectKind(["公園", "道の駅"], {}), "garden");
+  assert.equal(detectKind(["博物館", "道の駅"], {}), "museum");
   assert.equal(detectKind(["砂州"], { religion: "shinto" }), "shrine");
 });

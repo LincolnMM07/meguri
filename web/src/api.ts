@@ -41,6 +41,7 @@ export type Meta = {
   kinds: Record<string, number>;
   tags: Record<string, number>;
   works: Array<{ key: string; type: string; ja: string; en: string | null; n: number }>;
+  lists?: Record<string, string[]>; // スタンプで数える一覧（100名城など）。地図にある名所の ID
   cells: Record<string, number>;
 };
 export type LightProps = Pick<SpotProps, "id" | "name_ja" | "name_en" | "kind" | "popularity"> & { cell: string };
