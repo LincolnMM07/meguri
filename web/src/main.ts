@@ -120,8 +120,10 @@ map.on("load", async () => {
   });
   // ルートの線（道に沿っていない「直線」の目安）と、番号つきの停留所
   map.addSource("route", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-  map.addLayer({ id: "route-line", type: "line", source: "route", filter: ["==", "$type", "LineString"],
+  map.addLayer({ id: "route-line", type: "line", source: "route", filter: ["all", ["==", "$type", "LineString"], ["!=", "real", 1]],
     paint: { "line-color": ["get", "color"], "line-width": 4, "line-dasharray": [2, 1.5] } });
+  map.addLayer({ id: "route-line-real", type: "line", source: "route", filter: ["all", ["==", "$type", "LineString"], ["==", "real", 1]],
+    layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": ["get", "color"], "line-width": 5, "line-opacity": 0.85 } });
   map.addLayer({ id: "route-stops", type: "circle", source: "route", filter: ["==", "$type", "Point"],
     paint: { "circle-color": ["get", "color"], "circle-radius": 11, "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
   map.addLayer({ id: "route-num", type: "symbol", source: "route", filter: ["==", "$type", "Point"],
@@ -527,7 +529,9 @@ function renderRoute() {
             <button class="stop" data-id="${s.id}" type="button"><b>${i + 1}. ${esc(nameOf(s))}</b>
             <small>${esc(t("arrive"))} +${fmtMin(s.arriveMin)} ・ ${esc(t("stay"))} ${s.stayMin}${esc(t("minutes"))}</small></button>
             <a class="food-link" href="${esc(foodLink(s.lat, s.lon))}" target="_blank" rel="noopener" title="${esc(t("findFood"))}">🍴 ${esc(t("foodShort"))}</a></li>`).join("")}</ol>
-        <p class="muted small">⚠ ${esc(state.routeEstimate?.[lang] ?? "")}</p>
+        ${realWalk.has(r)
+          ? `<p class="muted small">🚶 ${esc(t("walkReal"))} <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">${esc(t("fixMap"))}</a></p>`
+          : `<p class="muted small">⚠ ${esc(state.routeEstimate?.[lang] ?? "")}</p>`}
         <a class="btn ghost wide" target="_blank" rel="noopener" href="${esc(mapsLink(r))}">${esc(t("openMaps"))}</a>
         ${form.work && r.stops.length < 3 ? `<button class="btn ghost wide" id="btn-addnear" type="button">➕ ${esc(t("addNearby"))}</button>` : ""}
       </div>` : ""}` : ""}`;
@@ -721,6 +725,41 @@ function applyResult(res: Awaited<ReturnType<typeof api.planRoutes>>) {
   }
 }
 
+/** 道に沿った道順が取れたルート（線の点の列） */
+const realWalk = new WeakMap<api.Route, [number, number][]>();
+const walkAsked = new WeakSet<api.Route>();
+/** ルート1本の道順を、1回だけ聞く。取れたら、歩く時間と到着の目安を道のりで計算し直す */
+async function loadWalk(r: api.Route, coords: [number, number][]) {
+  if (walkAsked.has(r)) return;
+  walkAsked.add(r);
+  try {
+    const w = await api.walk(coords);
+    if (w.error || w.legs.length !== r.legs.length) return;
+    const kmh = { slow: 3.2, normal: 4.0, fast: 4.8 }[form.pace as "slow" | "normal" | "fast"] ?? 4.0;
+    let shift = 0;
+    r.legs.forEach((leg, i) => {
+      const min = Math.round((w.legs[i] / 1000 / kmh) * 60);
+      shift += min - leg.walkMin;
+      leg.walkMin = min; leg.distanceM = w.legs[i];
+      r.stops[i].arriveMin += shift;
+    });
+    r.walkMin = r.legs.reduce((a, l) => a + l.walkMin, 0);
+    // 説明文の合計時間も、道のりで計算した時間に書きかえる（書き方はサーバーと同じ）
+    const dur = (m: number) => {
+      const h = Math.floor(m / 60), mm = m % 60;
+      return { ja: h ? `約${h}時間${mm ? `${mm}分` : ""}` : `約${mm}分`, en: h ? `about ${h}h${mm ? ` ${mm}min` : ""}` : `about ${mm} min` };
+    };
+    const before = dur(r.totalMin);
+    r.totalMin += shift;
+    const after = dur(r.totalMin);
+    r.story = { ja: r.story.ja.replace(before.ja, after.ja), en: r.story.en.replace(before.en, after.en) };
+    const over = r.totalMin - form.minutes;
+    if (over > 0) r.story = { ja: `${r.story.ja}実際の道のりで計算すると、選んだ時間より約${over}分長くなります。`, en: `${r.story.en} On actual roads it takes about ${over} min longer than the time you chose.` };
+    realWalk.set(r, w.path);
+    if (state.routes[state.activeRoute] === r) { drawRoute(); renderRoute(); }
+  } catch { /* 取れなければ、直線の目安のまま */ }
+}
+
 function drawRoute() {
   const r = state.routes[state.activeRoute];
   const src = map.getSource("route") as GeoJSONSource | undefined;
@@ -728,10 +767,13 @@ function drawRoute() {
   if (!r) { src.setData({ type: "FeatureCollection", features: [] }); return; }
   const color = ROUTE_COLOR[r.variant];
   const coords: [number, number][] = [[state.start.lon, state.start.lat], ...r.stops.map((s) => [s.lon, s.lat] as [number, number])];
+  const real = realWalk.get(r);
+  if (!real) loadWalk(r, coords);
   src.setData({
     type: "FeatureCollection",
     features: [
-      { type: "Feature", properties: { color }, geometry: { type: "LineString", coordinates: coords } },
+      // 道順が取れたら道に沿った線（実線）、取れるまでは直線の目安（点線）
+      { type: "Feature", properties: { color, real: real ? 1 : 0 }, geometry: { type: "LineString", coordinates: real ?? coords } },
       ...r.stops.map((s, i) => ({ type: "Feature" as const, properties: { color, n: String(i + 1) }, geometry: { type: "Point" as const, coordinates: [s.lon, s.lat] } })),
     ],
   });

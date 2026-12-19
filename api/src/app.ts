@@ -25,6 +25,9 @@ const WORK_SEARCH_TAG = "work:search";
 /** 住所検索の結果を覚えておく（同じ言葉で何度も聞かない）と、最後に聞いた時刻 */
 const geoCache = new Map<string, Array<{ name: string; detail: string; lat: number; lon: number }>>();
 let geoLast = 0;
+/** 歩く道順（OSRM の歩行者用）。同じ道順は覚えておいて、もう一度は聞かない */
+const walkCache = new Map<string, { path: [number, number][]; legs: number[] }>();
+let walkLast = 0;
 /** ルートの候補として倉庫から取る列（候補の取り方と、近くの候補を探すときで同じ） */
 const CAND_COLS = `p.id, p.name_ja, p.name_en, p.kind, p.popularity,
               ST_Y(p.geom::geometry) AS lat, ST_X(p.geom::geometry) AS lon,
@@ -76,6 +79,35 @@ export function createApp(db: pg.Pool, config: Config) {
       geoCache.set(q, results);
       return c.json({ results });
     } catch { return c.json({ results: [], error: "busy" }); }
+  });
+
+  // 道に沿った歩く道順（FOSSGIS の OSRM。OpenStreetMap の道を使う）。
+  // 決まり：1秒に1回まで・たくさん使わない・出典を出す。そのため、画面で見ているルート1本につき1回だけ、
+  // 立ち寄り先をまとめて聞く。同じ道順は覚えておく。取れなかったときは、画面は直線の目安のまま
+  app.get("/walk", async (c) => {
+    const raw = String(c.req.query("pts") ?? "");
+    const pts = raw.split(";").map((p) => p.split(",").map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite)
+      && p[0] > 122 && p[0] < 154 && p[1] > 20 && p[1] < 46);
+    if (pts.length < 2 || pts.length > 16 || pts.length !== raw.split(";").length) return c.json({ error: "bad" }, 400);
+    const key = pts.map((p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(";");
+    const hit = walkCache.get(key);
+    if (hit) return c.json(hit);
+    try {
+      const wait = walkLast + 1100 - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      walkLast = Date.now();
+      const r = await fetch(`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${key}?overview=full&geometries=geojson&steps=false`, {
+        headers: { "User-Agent": "Meguri/0.3 (https://d3q2pdl2rn8h1g.cloudfront.net; walking-route portfolio app)" }, signal: AbortSignal.timeout(10000),
+      });
+      if (!r.ok) throw new Error("busy");
+      const j = (await r.json()) as { code: string; routes?: Array<{ geometry: { coordinates: [number, number][] }; legs: Array<{ distance: number }> }> };
+      const rt = j.code === "Ok" ? j.routes?.[0] : undefined;
+      if (!rt) throw new Error("none");
+      const out = { path: rt.geometry.coordinates.map((p) => [Number(p[0].toFixed(5)), Number(p[1].toFixed(5))] as [number, number]), legs: rt.legs.map((l) => Math.round(l.distance)) };
+      if (walkCache.size > 300) walkCache.clear();
+      walkCache.set(key, out);
+      return c.json(out);
+    } catch { return c.json({ error: "busy" }); }
   });
 
   // テーマ（または作品名）に合う場所を、全国から人気の順に 20か所（旅の前に、行き先を選ぶため）

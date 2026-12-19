@@ -21,6 +21,10 @@ export type Route = {
   chronological: boolean; title: { ja: string; en: string }; story: { ja: string; en: string };
 };
 export type Bilingual = { ja: string; en: string };
+/** 道に沿った歩く道順：線と、区間ごとの道のりのメートル */
+export type Walk = { path: [number, number][]; legs: number[]; error?: string };
+export const walk = (pts: Array<[number, number]>) =>
+  fetch(`/api/walk?${new URLSearchParams({ pts: pts.map((p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(";") })}`).then(json<Walk>);
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok && res.status >= 500) throw new Error(`HTTP ${res.status}`);

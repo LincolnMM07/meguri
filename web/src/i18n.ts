@@ -160,6 +160,8 @@ const dict = {
   suggestHere: { ja: "ここから始めるルートを作る", en: "Start a route here" },
   startHereLabel: { ja: "ここから出発", en: "Start" },
   addNearby: { ja: "近くの名所も一緒にめぐる", en: "Add nearby sights too" },
+  walkReal: { ja: "道順と歩く時間は、OpenStreetMap の道から計算しました（道順：OSRM／FOSSGIS）。工事や通行止めは反映されません。", en: "Walking paths and times are computed on OpenStreetMap roads (routing: OSRM / FOSSGIS). Closures are not reflected." },
+  fixMap: { ja: "地図の間違いを知らせる", en: "Report a map error" },
   devLoc: { ja: "テスト用：地図をタップした場所を現在地にする", en: "Test mode: tap the map to set your location" },
   devLocOn: { ja: "地図をタップして現在地を決めてください", en: "Tap the map to set your location" },
   attribution: { ja: "事実：Wikidata（CC0）／解説の元：Wikipedia（CC BY-SA）", en: "Facts: Wikidata (CC0) / Source: Wikipedia (CC BY-SA)" },
