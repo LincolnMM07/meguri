@@ -81,4 +81,6 @@ test("テーマの言葉から種類を読み取る（AIなし）", () => {
 test("テーマを指定したら、テーマに合うスポットだけを選ぶ", () => {
   const routes = planRoutes(cands, { start, minutes: 240, pace: "normal", kinds: ["shrine"], historyBoost: false, avoidCrowds: false });
   for (const r of routes) for (const s of r.stops) assert.equal(s.kind, "shrine");
+  // 季節の一覧
+  assert.ok(tagsOf({ founded: null, heritage: [], partOf: ["日本さくら名所100選"], deity: [], works: [] }).includes("sakura100"));
 });

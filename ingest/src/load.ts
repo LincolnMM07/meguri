@@ -23,7 +23,7 @@ import { ACTIVE_AREAS, AREAS } from "./area.js";
 import { CACHE, PROPS } from "./fetch-shared.js";
 import { detectKind, notAVisitPlace, templateText, type Fact, type Kind } from "./templates.js";
 import type { Entity, OsmElement } from "./fetch.js";
-import { ENRICH_WD, type WdExtra } from "./enrich.js";
+import { ENRICH_IMG, ENRICH_WD, ENRICH_WP, type ImgInfo, type WdExtra, type WpExtract } from "./enrich.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "..", "..", "web", "public", "data");
@@ -85,6 +85,8 @@ function best<T extends { rank?: string }>(claims: T[] | undefined): T[] {
 }
 
 /** enrich.ts が取ったもの（なければ空。そのときは終わった記録を外せないので、注意を出す） */
+/** OSM の営業時間・料金・サイト。OSM の名前と Wikidata の名前が同じとき（同じものを指しているとき）だけ使う */
+const osmInfo = new Map<string, { hours?: string; fee?: string; checked?: string; website?: string }>();
 const ended: Record<string, WdExtra> = existsSync(ENRICH_WD) ? JSON.parse(readFileSync(ENRICH_WD, "utf-8")) : (console.warn("⚠ enrich_wd.json がありません。npm run enrich を先に動かしてください"), {});
 
 /** 仕入れたものから、入れるスポットを決める（倉庫には触らない） */
@@ -148,6 +150,15 @@ function buildPlaces(b: Bundle, seen: Set<string>) {
     const sameThing = sameName(el.tags.name, nameJa);
     const typeLabels = facts.filter((f) => f.prop === "type").map((f) => f.label_ja ?? "");
     const kind: Kind = detectKind(typeLabels, sameThing ? el.tags : {});
+    if (sameThing) {
+      const tg = el.tags;
+      const site = tg.website ?? tg["contact:website"];
+      osmInfo.set(qid, {
+        hours: tg.opening_hours?.slice(0, 120), fee: tg.fee === "yes" || tg.fee === "no" ? tg.fee : undefined,
+        checked: (tg["check_date:opening_hours"] ?? tg.check_date)?.slice(0, 10),
+        website: site && /^https?:\/\//.test(site) ? site : undefined,
+      });
+    }
     // 閉館した博物館・今は無い建物・ふだんの仕事の建物（放送局・今の学校など）は、訪ねる名所として出さない
     if (notAVisitPlace(typeLabels, kind, facts.some((f) => f.prop === "heritage"))) { skipped++; continue; }
     const sources = [
@@ -343,6 +354,19 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
   const worksFile = JSON.parse(readFileSync(WORKS_FILE, "utf-8")) as WorksFile;
   for (const w of workCount.values()) w.en = worksFile.works[w.key]?.en ?? null;
 
+  // 写真・Wikipedia の冒頭の文・公式サイト・営業時間（enrich.ts と OSM から。ないものは入れない）
+  const imgs: Record<string, ImgInfo> = existsSync(ENRICH_IMG) ? JSON.parse(readFileSync(ENRICH_IMG, "utf-8")) : {};
+  const wps: Record<string, WpExtract> = existsSync(ENRICH_WP) ? JSON.parse(readFileSync(ENRICH_WP, "utf-8")) : {};
+  const extrasOf = (id: string) => {
+    const wd = ended[id]; const o = osmInfo.get(id); const im = wd?.image ? imgs[wd.image] : null; const wp = wps[id];
+    return {
+      ...(im ? { image: { ...im, thumb: im.thumb.replace(/\?.*$/, "") } } : {}),
+      ...(wd?.website ?? o?.website ? { website: wd?.website ?? o?.website } : {}),
+      ...(wp?.ja ? { wp_ja: wp.ja } : {}), ...(wp?.en ? { wp_en: wp.en } : {}),
+      ...(o?.hours ? { hours: o.hours } : {}), ...(o?.fee ? { fee: o.fee } : {}), ...(o?.checked && (o.hours || o.fee) ? { checked: o.checked } : {}),
+    };
+  };
+
   // 区画ごとに分ける
   rmSync(join(OUT, "cells"), { recursive: true, force: true });
   mkdirSync(join(OUT, "cells"), { recursive: true });
@@ -356,6 +380,7 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
         id: r.id, name_ja: r.name_ja, name_en: r.name_en, kind: r.kind, popularity: r.popularity,
         jawiki: r.jawiki, enwiki: r.enwiki, wikidata: `https://www.wikidata.org/wiki/${r.id}`,
         text_ja: r.text_ja, text_en: r.text_en, facts: r.facts ?? [],
+        ...extrasOf(r.id),
       },
     };
     const k = cellKey(r.lat, r.lon);

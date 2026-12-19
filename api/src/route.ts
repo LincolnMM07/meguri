@@ -199,6 +199,9 @@ export const TAG_THEMES = {
   sekai_isan: { ja: "世界遺産", en: "World Heritage sites" },
   meijo100: { ja: "日本100名城", en: "Japan's 100 Fine Castles" },
   meijo100_zoku: { ja: "続日本100名城", en: "Japan's 100 Fine Castles (sequel list)" },
+  sakura100: { ja: "桜の名所（日本さくら名所100選）", en: "Cherry blossom spots (Japan's Top 100)" },
+  rekishikoen100: { ja: "日本の歴史公園100選", en: "Japan's 100 Historic Parks" },
+  meisui100: { ja: "名水百選の名水", en: "Japan's 100 Exquisite Waters" },
   indoor: { ja: "雨の日でも楽しめる場所（博物館・美術館）", en: "Rainy-day places (museums)" },
   onsen: { ja: "温泉・足湯", en: "Hot springs & foot baths" },
 } as const;
@@ -233,6 +236,10 @@ export function tagsOf(f: { founded: number | null; heritage: string[]; partOf: 
   // 名城は「一部である（P361）」の名前で決める。日本城郭協会の一覧を Wikidata がまとめたもの
   if (f.partOf.includes("日本100名城")) tags.push("meijo100");
   if (f.partOf.includes("続日本100名城")) tags.push("meijo100_zoku");
+  // 季節・自然の一覧（Wikidata の「〜の一部」P361 で一覧に入っているものだけ）
+  if (f.partOf.includes("日本さくら名所100選")) tags.push("sakura100");
+  if (f.partOf.includes("日本の歴史公園100選")) tags.push("rekishikoen100");
+  if (f.partOf.includes("名水百選") || f.partOf.includes("平成の名水百選")) tags.push("meisui100");
   // 雨の日：種類が博物館・美術館で、しかも事実の「種類」に屋内の施設の名前があり、外を歩くものの名前がないもの
   const types = f.types ?? [];
   if (f.kind === "onsen") tags.push("onsen");

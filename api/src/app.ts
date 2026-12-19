@@ -17,6 +17,9 @@ export type Config = { checkinRadiusM: number };
 const normWork = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s・!！?？。、「」『』〈〉()（）~〜\-－\ufeff]/g, "");
 /** 作品名から作るルートで、その作品の場所に付ける印（ふつうのテーマとは別） */
 const WORK_SEARCH_TAG = "work:search";
+/** 住所検索の結果を覚えておく（同じ言葉で何度も聞かない）と、最後に聞いた時刻 */
+const geoCache = new Map<string, Array<{ name: string; detail: string; lat: number; lon: number }>>();
+let geoLast = 0;
 const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
 const isLat = (v: number) => Number.isFinite(v) && v >= -90 && v <= 90;
 const isLon = (v: number) => Number.isFinite(v) && v >= -180 && v <= 180;
@@ -29,6 +32,36 @@ export function createApp(db: pg.Pool, config: Config) {
   app.get("/health", (c) => c.json({ ok: true }));
 
   /** 検索：名前（日英）か、近く（現在地から半径○m）。両方指定したら、名前で絞って近い順 */
+  // 住所・ホテル名などから出発地点を探す（OpenStreetMap の Nominatim）。
+  // Nominatim の決まり：1秒に1回まで、入力中の候補表示には使わない、結果は使い回す、出典を出す。
+  // そのため「探す」を押したときだけ、このサーバーから聞く。同じ言葉は覚えておいて、もう一度は聞かない
+  app.get("/geocode", async (c) => {
+    const q = String(c.req.query("q") ?? "").trim().slice(0, 80);
+    if (q.length < 2) return c.json({ results: [] });
+    const hit = geoCache.get(q);
+    if (hit) return c.json({ results: hit });
+    const ask = async (text: string) => {
+      const wait = geoLast + 1100 - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      geoLast = Date.now();
+      const r = await fetch("https://nominatim.openstreetmap.org/search?" + new URLSearchParams({ q: text, format: "jsonv2", countrycodes: "jp", limit: "5", "accept-language": "ja" }), {
+        headers: { "User-Agent": "Meguri/0.3 (https://d3q2pdl2rn8h1g.cloudfront.net; walking-route portfolio app)" }, signal: AbortSignal.timeout(8000),
+      });
+      if (!r.ok) throw new Error("busy");
+      return (await r.json()) as Array<{ display_name: string; name?: string; lat: string; lon: string }>;
+    };
+    try {
+      let rows = await ask(q);
+      // 番地まで書いた住所は見つからないことが多いので、番地を外して町の名前でもう一度だけ探す
+      const town = q.normalize("NFKC").replace(/[0-9０-９-－ー丁目番地号の\s]+$/u, "").replace(/\d.*$/, "").trim();
+      if (!rows.length && town.length >= 2 && town !== q) rows = await ask(town);
+      const results = rows.map((x) => ({ name: x.name || x.display_name.split(",")[0], detail: x.display_name.split(",").slice(0, 4).join(",").slice(0, 80), lat: Number(x.lat), lon: Number(x.lon) }));
+      if (geoCache.size > 500) geoCache.clear();
+      geoCache.set(q, results);
+      return c.json({ results });
+    } catch { return c.json({ results: [], error: "busy" }); }
+  });
+
   app.get("/search", async (c) => {
     const q = (c.req.query("q") ?? "").trim().slice(0, 50);
     const lat = num(c.req.query("lat")), lon = num(c.req.query("lon"));
@@ -176,7 +209,7 @@ export function createApp(db: pg.Pool, config: Config) {
           : tag
             ? { ja: "作品とのつながりは、作品やスポットの公式ページか、Wikidata（撮影場所・舞台の記録）に載っているものだけを使っています。各スポットの「事実」から出典を開けます。", en: "Links to works come only from official pages of the work or the place, or from Wikidata (filming location / narrative location). Open the source from \"Facts\" on each place." }
             : null,
-      estimate: { ja: "歩く時間は直線距離から出した目安です", en: "Walking times are estimates based on straight-line distance" },
+      estimate: { ja: "歩く時間は、直線距離の1.3倍を道のりとして出した目安です。実際の道順と時間は「Googleマップで道順を見る」で確かめてください", en: "Walking times assume the path is 1.3× the straight-line distance. Check the real route with \"Open in Google Maps\"" },
     });
   });
 

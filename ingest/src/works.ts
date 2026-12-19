@@ -32,7 +32,7 @@ export type WorksFile = {
   works: Record<string, { type: WorkType; ja: string; en?: string; aliases?: string[] }>;
   // onePage：そのページが1つの作品だけのページ（京都市のロケ地のページなど）。このときは「近くに出てくるか」を見ない
   // wdProp：Wikidata の作品の項目の、場所を指す性質（P915 撮影場所・P840 舞台）。url は作品の項目のページ
-  links: Array<{ work: string; place: string; url: string; site: string; placeAliases?: string[]; onePage?: boolean; wdProp?: "P915" | "P840" }>;
+  links: Array<{ work: string; place: string; url: string; site: string; placeAliases?: string[]; onePage?: boolean; wdProp?: "P915" | "P840" | "P1441" }>;
 };
 export type Verified = {
   checkedAt: string;
@@ -92,14 +92,18 @@ async function main() {
     else if (l.wdProp) {
       // Wikidata：作品の項目を読み、その場所を指す記録があるかを見る
       const qid = /\/wiki\/(Q\d+)$/.exec(l.url)?.[1];
+      type WdEntity = { labels?: Record<string, { value: string }>; claims?: Record<string, Array<{ rank: string; mainsnak: { datavalue?: { value: { id?: string } } } }>> };
+      const entity = async (id: string) => Object.values(((await (await fetch(`https://www.wikidata.org/wiki/Special:EntityData/${id}.json`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(20000) })).json()) as { entities: Record<string, WdEntity> }).entities)[0];
       try {
         if (!qid) throw new Error("URL が Wikidata の項目ではない");
-        const data = (await (await fetch(`https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(20000) })).json()) as
-          { entities: Record<string, { labels?: Record<string, { value: string }>; claims?: Record<string, Array<{ rank: string; mainsnak: { datavalue?: { value: { id?: string } } } }>> }> };
-        const e = Object.values(data.entities)[0];
-        const has = (e.claims?.[l.wdProp] ?? []).some((c) => c.rank !== "deprecated" && c.mainsnak.datavalue?.value?.id === l.place);
+        // P915・P840 は作品の項目に、P1441（作品に登場する）は名所の項目に書かれている
+        const workQid = l.wdProp === "P1441" ? l.work.replace(/^wd-q/, "Q") : qid;
+        const holder = await entity(qid);
+        const target = l.wdProp === "P1441" ? workQid : l.place;
+        const has = (holder.claims?.[l.wdProp] ?? []).some((c) => c.rank !== "deprecated" && c.mainsnak.datavalue?.value?.id === target);
+        const workEntity = l.wdProp === "P1441" ? (await new Promise((r) => setTimeout(r, 1500)), await entity(workQid)) : holder;
         if (!has) reason = `Wikidata に ${l.wdProp} の記録がない`;
-        else if (e.labels?.ja?.value !== w.ja) reason = `作品の日本語名が違う（${e.labels?.ja?.value ?? "なし"}）`;
+        else if (workEntity.labels?.ja?.value !== w.ja) reason = `作品の日本語名が違う（${workEntity.labels?.ja?.value ?? "なし"}）`;
         else { ok = true; reason = "OK"; }
       } catch (err) { reason = `読めない（${(err as Error).message}）`; }
       await new Promise((r) => setTimeout(r, 1500));

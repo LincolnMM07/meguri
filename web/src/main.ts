@@ -294,13 +294,23 @@ function renderSpot() {
   const factLabel = (f: (typeof s.facts)[number]) => (lang === "en" ? f.en ?? (f.prop.startsWith("work_") ? f.ja : null) : f.ja);
   const facts = s.facts.filter((f) => factLabel(f));
   const wiki = lang === "en" && s.enwiki ? s.enwiki : s.jawiki;
+  const wpText = isHidden ? null : lang === "en" ? (s.enwiki ? s.wp_en : null) : s.wp_ja;
   el.innerHTML = `
     <div class="spot-head">
       <span class="kind" style="background:${KIND_COLOR[s.kind] ?? "#546e7a"}">${esc(t(`kind_${s.kind}` as Key))}</span>
       <h2>${esc(nameOf(s))}</h2>
       ${lang === "en" ? `<div class="muted">${esc(s.name_ja)}</div>` : s.name_en ? `<div class="muted">${esc(s.name_en)}</div>` : ""}
     </div>
+    ${s.image ? `<figure class="photo"><img src="${esc(safeUrl(s.image.thumb))}" alt="${esc(nameOf(s))}" loading="lazy" referrerpolicy="no-referrer"/>
+      <figcaption>${esc(t("photo"))}：<a href="${esc(safeUrl(s.image.page))}" target="_blank" rel="noopener">${esc(s.image.artist)}</a>（${s.image.licenseUrl ? `<a href="${esc(safeUrl(s.image.licenseUrl))}" target="_blank" rel="noopener">${esc(s.image.license)}</a>` : esc(s.image.license)}）Wikimedia Commons</figcaption></figure>` : ""}
     ${isHidden ? `<p class="notice">${esc(t("hiddenText"))}</p>` : text ? `<p class="text">${esc(text)}</p><p class="how">${esc(t("howMade"))}</p>` : `<p class="muted">${esc(t("noText"))}</p>`}
+    ${wpText ? `<blockquote class="wp"><p>${esc(wpText)}</p><footer>${esc(t("wpFrom"))} <a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a>（<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ja" target="_blank" rel="noopener">CC BY-SA 4.0</a>）</footer></blockquote>` : ""}
+    ${s.website || s.hours || s.fee ? `<dl class="info">
+      ${s.website ? `<dt>${esc(t("website"))}</dt><dd><a href="${esc(safeUrl(s.website))}" target="_blank" rel="noopener">${esc(s.website.replace(/^https?:\/\//, "").replace(/\/$/, "").slice(0, 40))}</a></dd>` : ""}
+      ${s.hours ? `<dt>${esc(t("hours"))}</dt><dd>${esc(hoursText(s.hours))}</dd>` : ""}
+      ${s.fee ? `<dt>${esc(t("fee"))}</dt><dd>${esc(t(s.fee === "yes" ? "feeYes" : "feeNo"))}</dd>` : ""}
+      </dl>${s.hours || s.fee ? `<p class="how">${esc(t("osmInfoNote"))}${s.checked ? `（${esc(t("checkedOn"))} ${esc(s.checked)}）` : ""}</p>` : ""}` : ""}
+    <p class="near"><a href="${esc(foodLink(s.lat, s.lon))}" target="_blank" rel="noopener">🍴 ${esc(t("findFood"))}</a></p>
     <div class="actions">
       <button class="btn primary" id="btn-checkin" type="button">🔴 ${esc(t("checkin"))}</button>
       <button class="btn ghost" id="btn-start-here" type="button">🚩 ${esc(t("startHere"))}</button>
@@ -362,6 +372,11 @@ const THEME_GROUPS: Array<{ group: Key | null; items: Array<{ value: string; lab
     { value: "tag:sekai_isan", label: "theme_sekai_isan" },
     { value: "tag:meijo100", label: "theme_meijo100" },
     { value: "tag:meijo100_zoku", label: "theme_meijo100_zoku" },
+    { value: "tag:rekishikoen100", label: "theme_rekishikoen100" },
+  ] },
+  { group: "themeGroup_season", items: [
+    { value: "tag:sakura100", label: "theme_sakura100" },
+    { value: "tag:meisui100", label: "theme_meisui100" },
   ] },
   { group: "themeGroup_history", items: [
     { value: "歴史", label: "theme_history" },
@@ -436,6 +451,8 @@ function renderRoute() {
       </div>
       <label class="check"><input type="checkbox" name="avoidCrowds" ${form.avoidCrowds ? "checked" : ""}/> ${esc(t("avoidCrowds"))}</label>
       <label>${esc(t("startLabel"))}<select name="start" id="start-select">${startOptions()}</select></label>
+      <div class="geo-row"><input id="geo-q" type="search" maxlength="80" placeholder="${esc(t("geoHint"))}"/><button class="btn ghost" id="geo-btn" type="button">${esc(t("geoSearch"))}</button></div>
+      <div id="geo-results"></div>
       ${state.pickStart ? `<p class="notice">${esc(t("pickStartOn"))}</p>` : ""}
       <button class="btn primary wide" type="submit">${esc(t("makeRoute"))}</button>
     </form>
@@ -447,7 +464,8 @@ function renderRoute() {
         <ol class="stops">${r.stops.map((s, i) => `
           <li><span class="leg">🚶 ${esc(t("walk"))} ${r.legs[i].walkMin}${esc(t("minutes"))}</span>
             <button class="stop" data-id="${s.id}" type="button"><b>${i + 1}. ${esc(nameOf(s))}</b>
-            <small>${esc(t("arrive"))} +${fmtMin(s.arriveMin)} ・ ${esc(t("stay"))} ${s.stayMin}${esc(t("minutes"))}</small></button></li>`).join("")}</ol>
+            <small>${esc(t("arrive"))} +${fmtMin(s.arriveMin)} ・ ${esc(t("stay"))} ${s.stayMin}${esc(t("minutes"))}</small></button>
+            <a class="food-link" href="${esc(foodLink(s.lat, s.lon))}" target="_blank" rel="noopener" title="${esc(t("findFood"))}">🍴 ${esc(t("foodShort"))}</a></li>`).join("")}</ol>
         <p class="muted small">⚠ ${esc(state.routeEstimate?.[lang] ?? "")}</p>
         <a class="btn ghost wide" target="_blank" rel="noopener" href="${esc(mapsLink(r))}">${esc(t("openMaps"))}</a>
       </div>` : ""}` : ""}`;
@@ -470,6 +488,26 @@ function renderRoute() {
       renderRoute();
     }
   });
+  const geoRun = async () => {
+    const q = ($("#geo-q") as HTMLInputElement).value.trim();
+    const box = $("#geo-results");
+    if (q.length < 2) return;
+    saveForm(f);
+    box.innerHTML = `<p class="muted small">${esc(t("making"))}</p>`;
+    try {
+      const r = await api.geocode(q);
+      box.innerHTML = r.results.length
+        ? r.results.map((x, i) => `<button class="geo-hit" type="button" data-i="${i}"><b>${esc(x.name)}</b><small>${esc(x.detail)}</small></button>`).join("") + `<p class="muted small">${esc(t("geoCredit"))}</p>`
+        : `<p class="muted small">${esc(t(r.error ? "geoBusy" : "geoNone"))}</p>`;
+      box.querySelectorAll<HTMLButtonElement>(".geo-hit").forEach((b) => b.addEventListener("click", () => {
+        const x = r.results[Number(b.dataset.i)];
+        setStart("spot", x.lat, x.lon, { ja: x.name, en: x.name });
+        renderRoute();
+      }));
+    } catch { box.innerHTML = `<p class="muted small">${esc(t("geoBusy"))}</p>`; }
+  };
+  $("#geo-btn").addEventListener("click", geoRun);
+  ($("#geo-q") as HTMLInputElement).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); geoRun(); } });
   el.querySelectorAll<HTMLButtonElement>(".route-tab").forEach((b) => b.addEventListener("click", () => { state.activeRoute = Number(b.dataset.i); drawRoute(); renderRoute(); }));
   el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => {
     const s = r?.stops.find((x) => x.id === b.dataset.id);
@@ -515,6 +553,27 @@ const fmtMin = (m: number) => {
   if (getLang() === "en") return h ? `${h}h${mm ? ` ${mm}m` : ""}` : `${mm} min`;
   return h ? `${h}時間${mm ? `${mm}分` : ""}` : `${mm}分`;
 };
+
+/**
+ * OSM の営業時間の書き方（例：Apr 01-Nov 15 Mo-Su 08:30-17:00; Nov 16-Mar 31 Mo-Su 09:00-16:00）を、
+ * 曜日・月の名前だけ日本語に置きかえる（意味は変えない。読み取れない書き方はそのまま出す）
+ */
+const OH_JA: Record<string, string> = {
+  Mo: "月", Tu: "火", We: "水", Th: "木", Fr: "金", Sa: "土", Su: "日", PH: "祝日",
+  Jan: "1月", Feb: "2月", Mar: "3月", Apr: "4月", May: "5月", Jun: "6月", Jul: "7月", Aug: "8月", Sep: "9月", Oct: "10月", Nov: "11月", Dec: "12月",
+  off: "休み", closed: "休み",
+};
+function hoursText(h: string) {
+  if (getLang() === "en") return h;
+  if (h.trim() === "24/7") return "24時間";
+  return h.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|off|closed)\b/g, (m) => OH_JA[m])
+    .replace(/(\d+月) 0?(\d+)日?/g, "$1$2日").replace(/\s*;\s*/g, " ／ ").replace(/:\s/g, " ");
+}
+
+/** 近くの食事・カフェは Google マップで探してもらう（店のデータは持たない。閉店した店を出してしまわないように） */
+function foodLink(lat: number, lon: number) {
+  return `https://www.google.com/maps/search/${encodeURIComponent(getLang() === "en" ? "restaurants cafes" : "飲食店 カフェ")}/@${lat.toFixed(5)},${lon.toFixed(5)},17z`;
+}
 
 /** 道順は Google マップに任せる（外部リンクで渡すだけ） */
 function mapsLink(r: api.Route) {

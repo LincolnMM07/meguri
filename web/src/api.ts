@@ -5,6 +5,14 @@ export type SpotProps = {
   id: string; name_ja: string; name_en: string | null; kind: string; popularity: number;
   jawiki: string; enwiki: string | null; wikidata: string;
   text_ja: string | null; text_en: string | null; facts: Fact[];
+  /** 写真（Wikimedia Commons。作者とライセンスを必ず出す） */
+  image?: { thumb: string; page: string; artist: string; license: string; licenseUrl: string | null };
+  /** 公式サイト（Wikidata か OSM） */
+  website?: string;
+  /** Wikipedia の記事の冒頭の文（CC BY-SA） */
+  wp_ja?: string; wp_en?: string;
+  /** OSM の営業時間・料金（yes/no）・確かめた日 */
+  hours?: string; fee?: string; checked?: string;
 };
 export type Stop = { id: string; name_ja: string; name_en: string | null; kind: string; lat: number; lon: number; arriveMin: number; stayMin: number };
 export type Leg = { from: string; to: string; walkMin: number; distanceM: number };
@@ -64,6 +72,8 @@ export const loadOverview = (v: string) => fetch(`/data/overview.json?v=${v}`).t
 export const loadCell = (key: string, v: string) => fetch(`/data/cells/${key}.json?v=${v}`).then(json<GeoJSON.FeatureCollection<GeoJSON.Point, SpotProps>>);
 export const search = (q: string) =>
   fetch(`/api/search?${new URLSearchParams({ q })}`).then(json<{ results: Array<{ id: string; name_ja: string; name_en: string | null; kind: string; lat: number; lon: number }> }>);
+export const geocode = (q: string) =>
+  fetch(`/api/geocode?${new URLSearchParams({ q })}`).then(json<{ results: Array<{ name: string; detail: string; lat: number; lon: number }>; error?: string }>);
 export const planRoutes = (body: { lat: number; lon: number; minutes: number; pace: string; theme: string; work?: string; avoidCrowds: boolean; startPlaceId?: string | null }) =>
   post<{ routes: Route[]; notice: Bilingual | null; estimate: Bilingual | null; outOfArea?: { nearestKm: number }; error?: string }>("/routes", body);
 export const checkin = (body: { deviceId: string; placeId: string; lat: number; lon: number }) =>
