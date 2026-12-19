@@ -13,6 +13,10 @@ import { WORK_TYPES, isTagTheme, isWorkTag, parseTheme, planRoutes, tagsOf, TAG_
 
 export type Config = { checkinRadiusM: number };
 
+/** 作品名を比べやすくする（全角半角・大文字小文字・空白・記号の違いをなくす） */
+const normWork = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s・!！?？。、「」『』〈〉()（）~〜\-－]/g, "");
+/** 作品名から作るルートで、その作品の場所に付ける印（ふつうのテーマとは別） */
+const WORK_SEARCH_TAG = "work:search";
 const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
 const isLat = (v: number) => Number.isFinite(v) && v >= -90 && v <= 90;
 const isLon = (v: number) => Number.isFinite(v) && v >= -180 && v <= 180;
@@ -76,6 +80,23 @@ export function createApp(db: pg.Pool, config: Config) {
       });
     }
 
+    // 作品名から作る：書かれた名前に合う作品を、倉庫の事実（公式ページか Wikidata で確かめたもの）から探す。外のサイトには問い合わせない
+    const workText = String(body.work ?? "").trim().slice(0, 60);
+    let workKeys: Set<string> | null = null;
+    if (workText) {
+      const n = normWork(workText);
+      const all = (await db.query(`SELECT DISTINCT value, label_ja FROM facts WHERE status='active' AND prop LIKE 'work\\_%'`)).rows as Array<{ value: string; label_ja: string }>;
+      const exact = all.filter((w) => normWork(w.label_ja) === n);
+      const near = n.length >= 2 ? all.filter((w) => normWork(w.label_ja).includes(n)) : [];
+      const hit = exact.length ? exact : near;
+      if (!hit.length) {
+        return c.json({ routes: [], estimate: null, notice: {
+          ja: `「${workText}」という作品は、まだめぐりにありません（公式ページか Wikidata に、撮影場所・舞台の記録がある作品だけを使っています）。`,
+          en: `No work named "${workText}" yet (Meguri only uses works whose locations are recorded on official pages or Wikidata).` } });
+      }
+      workKeys = new Set(hit.map((w) => w.value));
+    }
+
     // 歩いて行ける範囲（使える時間の半分で往復できる距離）の候補を、倉庫から取る
     const speedKmh = pace === "slow" ? 3.2 : pace === "fast" ? 4.8 : 4.0;
     const reachM = Math.min((speedKmh * 1000 * minutes) / 60 / 2, 6000);
@@ -106,9 +127,20 @@ export function createApp(db: pg.Pool, config: Config) {
         tags: tagsOf({
           founded, heritage: r.heritage_q, partOf: r.part_of, deity: r.deity, kind: r.kind, types: r.types,
           works: (r.works as string[]).map((s) => { const [type, key] = s.split(":"); return { type, key }; }),
-        }),
+        }).concat(workKeys && (r.works as string[]).some((s) => workKeys!.has(s.split(":")[1])) ? [WORK_SEARCH_TAG] : []),
       };
     });
+    // 作品名から作るとき、歩ける範囲にその作品の場所がなければ、場所の名前を伝える
+    if (workKeys && !cands.some((x) => x.tags?.includes(WORK_SEARCH_TAG))) {
+      const ps = (await db.query(
+        `SELECT DISTINCT p.name_ja, p.popularity FROM facts f JOIN places p ON p.id=f.place_id
+         WHERE f.status='active' AND p.status='active' AND f.prop LIKE 'work\\_%' AND f.value = ANY($1) ORDER BY p.popularity DESC LIMIT 5`,
+        [[...workKeys]],
+      )).rows.map((x) => x.name_ja as string);
+      return c.json({ routes: [], estimate: null, notice: {
+        ja: `「${workText}」の場所（${ps.join("・")}）は、出発地点から歩ける範囲にありません。「出発地点」を、その近くの駅か地図の場所にしてください。`,
+        en: `The places for "${workText}" (${ps.join(", ")}) are not within walking range. Set "Start from" near them.` } });
+    }
     // 近くに1件もないとき：対応している地域の外にいる。いちばん近いスポットまでの距離を返して、画面で案内する
     if (cands.length === 0) {
       const near = await db.query(
@@ -128,7 +160,7 @@ export function createApp(db: pg.Pool, config: Config) {
       });
     }
 
-    const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: theme.kinds, tag, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds) });
+    const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: workKeys ? null : theme.kinds, tag: workKeys ? WORK_SEARCH_TAG : tag, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds) });
     return c.json({
       routes,
       notice: routes.length === 0 && (theme.kinds || tag)
@@ -136,7 +168,7 @@ export function createApp(db: pg.Pool, config: Config) {
         : tag && isTagTheme(tag) && !WORK_TYPES.includes(tag)
           ? { ja: `「${TAG_THEMES[tag].ja}」は、Wikidata の事実（出典つき）から選んでいます。くわしくは各スポットの「事実」を見てください。`, en: `"${TAG_THEMES[tag].en}" is chosen from sourced Wikidata facts. See "Facts" on each place.` }
           : tag
-            ? { ja: "作品とのつながりは、作品・スポット・自治体などの公式ページに載っているものだけを使っています。各スポットの「事実」から出典を開けます。", en: "Links to works come only from official pages (the work, the place, or the local government). Open the source from \"Facts\" on each place." }
+            ? { ja: "作品とのつながりは、作品やスポットの公式ページか、Wikidata（撮影場所・舞台の記録）に載っているものだけを使っています。各スポットの「事実」から出典を開けます。", en: "Links to works come only from official pages of the work or the place, or from Wikidata (filming location / narrative location). Open the source from \"Facts\" on each place." }
             : null,
       estimate: { ja: "歩く時間は直線距離から出した目安です", en: "Walking times are estimates based on straight-line distance" },
     });

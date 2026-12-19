@@ -193,6 +193,9 @@ export const TAG_THEMES = {
   game: { ja: "ゲームとつながる場所", en: "Places linked to video games" },
   film: { ja: "映画のロケ地", en: "Film locations" },
   drama: { ja: "テレビドラマのロケ地", en: "TV drama locations" },
+  movie: { ja: "映画・ドラマの舞台", en: "Settings of films & dramas" },
+  literature: { ja: "文学・物語の舞台", en: "Settings of literature & legends" },
+  stage: { ja: "能・歌舞伎の舞台", en: "Settings of Noh & Kabuki plays" },
   sekai_isan: { ja: "世界遺産", en: "World Heritage sites" },
   meijo100: { ja: "日本100名城", en: "Japan's 100 Fine Castles" },
   meijo100_zoku: { ja: "続日本100名城", en: "Japan's 100 Fine Castles (sequel list)" },
@@ -200,7 +203,7 @@ export const TAG_THEMES = {
   onsen: { ja: "温泉・足湯", en: "Hot springs & foot baths" },
 } as const;
 /** 作品の種類（works.json の type） */
-export const WORK_TYPES: string[] = ["anime", "game", "film", "drama"];
+export const WORK_TYPES: string[] = ["anime", "game", "film", "drama", "movie", "literature", "stage"];
 /** 作品ごとのテーマ（例："work:uchoten"）。作品の一覧は倉庫の事実から決まる */
 export const isWorkTag = (s: string) => /^work:[a-z0-9-]{1,40}$/.test(s);
 export type TagTheme = keyof typeof TAG_THEMES;

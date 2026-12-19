@@ -305,7 +305,7 @@ function renderSpot() {
     </div>
     ${facts.length && !isHidden ? `<details class="facts"><summary>${esc(t("facts"))}</summary><dl>${facts.map((f) => `
       <dt>${esc(t(`prop_${f.prop}` as Key))}</dt><dd>${esc(factLabel(f) ?? "")}${f.url
-        ? ` <a class="ref-link" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(t("officialSource"))}</a>`
+        ? ` <a class="ref-link" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(t(/^https:\/\/www\.wikidata\.org\//.test(f.url) ? "wikidataSource" : "officialSource"))}</a>`
         : f.ref ? ` <span class="ref" title="${esc(t("refMark"))}">✓</span>` : ""}</dd>`).join("")}</dl></details>` : ""}
     <p class="sources">${esc(t("sources"))}：<a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a> ・ <a href="${esc(s.wikidata)}" target="_blank" rel="noopener">Wikidata</a></p>
     ${devLocButton()}`;
@@ -343,7 +343,7 @@ async function doReport(placeId: string) {
 }
 
 // ---- ルート ----
-const form = { theme: "", minutes: 180, pace: "normal", avoidCrowds: false };
+const form = { theme: "", work: "", minutes: 180, pace: "normal", avoidCrowds: false };
 /** 選べるテーマ（データで実際に対応できるものだけ）。value は API が読み取る言葉 */
 /** 「tag:」で始まる値は、事実（Wikidata）から決まるテーマ（API の TAG_THEMES） */
 const THEME_GROUPS: Array<{ group: Key | null; items: Array<{ value: string; label: Key }> }> = [
@@ -393,13 +393,14 @@ const themeOption = (th: { value: string; label: Key }) =>
  * ルートにならないので、3か所以上あるものだけを選べるようにする
  */
 const MIN_WORK_SPOTS = 3;
+const WORK_TYPES = ["anime", "game", "film", "drama", "movie", "literature", "stage"] as const;
 function workThemeOptions(): string {
   // 作品ごと・種類ごとの数は、倉庫全体から数えたもの（meta.json）を使う。見ている範囲だけでは数えない
   const byWork = new Map((state.meta?.works ?? []).map((w) => [w.key, w]));
-  const byType = new Map(["anime", "game", "film", "drama"].map((k) => [k, state.meta?.tags[k] ?? 0]));
+  const byType = new Map(WORK_TYPES.map((k) => [k, state.meta?.tags[k] ?? 0]));
   const lang = getLang();
   const groups: string[] = [];
-  for (const type of ["anime", "game", "film", "drama"] as const) {
+  for (const type of WORK_TYPES) {
     const items: string[] = [];
     if ((byType.get(type) ?? 0) >= MIN_WORK_SPOTS) items.push(themeOption({ value: `tag:${type}`, label: `theme_${type}_all` }));
     for (const [key, w] of byWork) {
@@ -423,6 +424,7 @@ function renderRoute() {
         if (!items.length) return "";
         return g.group ? `<optgroup label="${esc(t(g.group))}">${items.map(themeOption).join("")}</optgroup>` : items.map(themeOption).join("");
       }).join("")}${workThemeOptions()}</select></label>
+      <label>${esc(t("workName"))}<input name="work" type="search" maxlength="60" value="${esc(form.work)}" placeholder="${esc(t("workNameHint"))}"/></label>
       <div class="row">
         <label>${esc(t("time"))}<select name="minutes">${[60, 120, 180, 240, 360].map((m) =>
           `<option value="${m}" ${m === form.minutes ? "selected" : ""}>${m >= 60 ? `${m / 60}${lang === "en" ? "h" : "時間"}` : m}</option>`).join("")}</select></label>
@@ -499,6 +501,7 @@ function startOptions() {
 function saveForm(f: HTMLFormElement) {
   const fd = new FormData(f);
   form.theme = String(fd.get("theme") ?? "");
+  form.work = String(fd.get("work") ?? "").trim();
   form.minutes = Number(fd.get("minutes"));
   form.pace = String(fd.get("pace"));
   form.avoidCrowds = fd.get("avoidCrowds") === "on";

@@ -265,9 +265,10 @@ async function main() {
       const still = data.links.some((x) => x.work === l.work && x.place === l.place && x.url === l.url);
       if (!w || !still || !placeSet.has(l.place)) continue;
       const sid = (await db.query(
-        `INSERT INTO sources (kind, url, revision, license, retrieved_at) VALUES ('official',$1,NULL,'事実のみ（本文は保存しない）',$2)
+        `INSERT INTO sources (kind, url, revision, license, retrieved_at) VALUES ($3,$1,NULL,$4,$2)
          ON CONFLICT (url) DO UPDATE SET retrieved_at = EXCLUDED.retrieved_at RETURNING id`,
-        [l.url, verified.checkedAt],
+        // Wikidata の撮影場所・舞台の記録から来たものは、出典の種類を wikidata にする
+        [l.url, verified.checkedAt, ...(l.url.startsWith("https://www.wikidata.org/") ? ["wikidata", "CC0"] : ["official", "事実のみ（本文は保存しない）"])],
       )).rows[0].id as number;
       const r = await db.query(
         `INSERT INTO facts (place_id, prop, value, label_ja, label_en, has_reference, source_id)
