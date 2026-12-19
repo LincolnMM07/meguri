@@ -46,7 +46,20 @@ export type Meta = {
 export type LightProps = Pick<SpotProps, "id" | "name_ja" | "name_en" | "kind" | "popularity"> & { cell: string };
 // meta.json は毎回最新を確かめる。ほかのファイルは version つきの URL にして、ブラウザのキャッシュを使う
 export const loadMeta = () => fetch("/data/meta.json", { cache: "no-cache" }).then(json<Meta>);
-export const loadOverview = (v: string) => fetch(`/data/overview.json?v=${v}`).then(json<GeoJSON.FeatureCollection<GeoJSON.Point, LightProps>>);
+/**
+ * 全体図（引いて見たとき用）。全国で数千件あるので、地図用の形（GeoJSON）ではなく、
+ * [ID, 経度, 緯度, 種類, 人気, 区画] を並べただけの短い形で配り、ここで地図用の形に戻す。
+ * 名前は入れない（名前の文字は、ズーム 14.5 より寄ったときだけ出す。そのときは区画のファイルを使うため）
+ */
+type OverviewRow = [string, number, number, string, number, string];
+export const loadOverview = (v: string) => fetch(`/data/overview.json?v=${v}`).then(json<{ rows: OverviewRow[] }>).then(
+  (d): GeoJSON.FeatureCollection<GeoJSON.Point, LightProps> => ({
+    type: "FeatureCollection",
+    features: d.rows.map(([id, lon, lat, kind, popularity, cell]) => ({
+      type: "Feature", id, geometry: { type: "Point", coordinates: [lon, lat] },
+      properties: { id, name_ja: "", name_en: null, kind, popularity, cell } as LightProps,
+    })),
+  }));
 export const loadCell = (key: string, v: string) => fetch(`/data/cells/${key}.json?v=${v}`).then(json<GeoJSON.FeatureCollection<GeoJSON.Point, SpotProps>>);
 export const search = (q: string) =>
   fetch(`/api/search?${new URLSearchParams({ q })}`).then(json<{ results: Array<{ id: string; name_ja: string; name_en: string | null; kind: string; lat: number; lon: number }> }>);

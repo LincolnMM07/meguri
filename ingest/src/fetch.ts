@@ -22,12 +22,13 @@ import { join } from "node:path";
 import { ACTIVE_AREAS, AREAS, insidePolygon, tilesOf, tileTouches, type AreaId, type Geo } from "./area.js";
 import { CACHE, PROPS } from "./fetch-shared.js";
 
-const UA = "Meguri/0.2 (portfolio prototype; small batched requests)";
+// Wikimedia の決まりにより、連絡先（公開ページ）を名乗る
+const UA = "Meguri/0.2 (https://d3q2pdl2rn8h1g.cloudfront.net; portfolio prototype; small batched requests)";
 const REFRESH = process.argv.includes("--refresh");
 const PBF = process.argv.find((a) => a.startsWith("--pbf="))?.slice(6);
 let pbfCache: { source: string; elements: OsmElement[] } | null = null;
 const OVERPASS_GAP_MS = 4000;
-const WIKI_GAP_MS = 1000;
+const WIKI_GAP_MS = 2000; // 1秒だと Wikipedia から 429（速すぎる）が返ることがあった（2026-12-19）
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -169,6 +170,8 @@ const LAYERS = [
     `nwr["landuse"="religious"]["wikidata"](${b});`,
     `nwr["heritage"]["wikidata"](${b});`,
     `nwr["man_made"="bridge"]["wikidata"](${b});`,
+    // 公園の印だけのもの（兼六園など）。入れるのは文化財の指定があるものだけ（load.ts で決める）
+    `nwr["leisure"="park"]["wikidata"](${b});`,
   ] },
 ] as const;
 type Layer = { key: string; lines: (b: string) => string[] };
@@ -220,8 +223,6 @@ async function fetchArea(areaId: AreaId) {
   };
 
   // 1. OSM：タイルごと
-  const allTiles = tilesOf(area);
-  const tiles = allTiles.filter((t) => tileTouches(boundary, t));
   const elements = new Map<string, OsmElement>();
   let fetchedTiles = 0;
   if (PBF) {
@@ -231,6 +232,9 @@ async function fetchArea(areaId: AreaId) {
     for (const e of pbfCache.elements) if (inside(e)) elements.set(`${e.type}/${e.id}`, e);
     stats.osmSource = 1;
   } else {
+    // 四角に分ける（地図ファイルを使うときは要らない。東京都は小笠原まで入るので、四角がとても多くなる）
+    const allTiles = tilesOf(area);
+    const tiles = allTiles.filter((t) => tileTouches(boundary, t));
     console.log(`1. OpenStreetMap から ${area.name_ja} の寺社・名所を取得（${tiles.length} タイル。県に掛からない ${allTiles.length - tiles.length} タイルは飛ばす）`);
     for (const l of LAYERS) mkdirSync(layerDir(l, areaId), { recursive: true });
     for (const [i, t] of tiles.entries()) {

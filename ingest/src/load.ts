@@ -28,8 +28,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "..", "..", "web", "public", "data");
 /** 区画の大きさ（度）。画面（web/src/main.ts）と同じ値にする */
 export const CELL = 0.05;
-const OVERVIEW_CELL = 0.1;
-const OVERVIEW_PER_CELL = 8;
+// 全国にしたとき、0.1度・8件では全体図が1.4MB（圧縮して277KB）になったので、0.2度・5件にした（2026-12-19）
+const OVERVIEW_CELL = 0.2;
+const OVERVIEW_PER_CELL = 5;
 export const cellKey = (lat: number, lon: number) => `${Math.floor(lat / CELL)}_${Math.floor(lon / CELL)}`;
 
 type Bundle = {
@@ -70,6 +71,16 @@ type PlaceRow = {
   sources: Array<{ kind: string; url: string; revision: number | null; license: string }>;
 };
 
+/**
+ * Wikidata の読み方の決まり：「優先」の印が付いた値があれば、それだけを使う。なければ「普通」の値を全部使う。「非推奨」は使わない。
+ * 例：首里城のできた年は 1400年（優先）と 1958年（普通。戦後に建て直した年）。優先を見ないと「1958年にできた」と書いてしまう
+ */
+function best<T extends { rank?: string }>(claims: T[] | undefined): T[] {
+  const ok = (claims ?? []).filter((c) => c.rank !== "deprecated");
+  const pref = ok.filter((c) => c.rank === "preferred");
+  return pref.length ? pref : ok;
+}
+
 /** 仕入れたものから、入れるスポットを決める（倉庫には触らない） */
 function buildPlaces(b: Bundle, seen: Set<string>) {
   const out: PlaceRow[] = [];
@@ -89,7 +100,7 @@ function buildPlaces(b: Bundle, seen: Set<string>) {
     const enTitle = e.sitelinks?.enwiki?.title;
     // 場所でないもの（人物、世界遺産のまとまりなど）は入れない。
     // OSM ではお墓や碑に「その人物」の Wikidata ID が付いていることがあり、そのまま使うと「崇徳天皇は神社です」のような間違いになる
-    const types = (e.claims?.P31 ?? []).map((c) => (c.mainsnak.datavalue?.value as { id?: string })?.id).filter(Boolean) as string[];
+    const types = best(e.claims?.P31).map((c) => (c.mainsnak.datavalue?.value as { id?: string })?.id).filter(Boolean) as string[];
     if (!e.claims?.P625?.length || types.some((t) => NOT_A_PLACE.has(t))) { skipped++; continue; }
     // 寺社の土地・文化財の印・橋だけで見つかったもの（追加の種類）のうち、ほかの名所の一部（本殿・唐門など）は入れない。
     // 本体の名所があれば十分で、「本殿」のような名前だけの名所が並ぶと分かりにくいため。
@@ -97,11 +108,14 @@ function buildPlaces(b: Bundle, seen: Set<string>) {
     const baseTagged = ["amenity", "historic", "tourism", "leisure"].some((k) => k in el.tags);
     const partOf = (e.claims?.P361 ?? []).map((c) => (c.mainsnak.datavalue?.value as { id?: string })?.id);
     if (!baseTagged && partOf.some((p) => p && p !== qid && allQids.has(p))) { skipped++; continue; }
+    // 公園の印だけのものは、Wikidata に文化財の指定（名勝・史跡など）があるときだけ入れる（兼六園は入り、普通の公園は入らない）
+    const otherTagged = baseTagged || el.tags.landuse === "religious" || "heritage" in el.tags || el.tags.man_made === "bridge";
+    if (!otherTagged && el.tags.leisure === "park" && !best(e.claims?.P1435).length) { skipped++; continue; }
 
     const facts: PlaceRow["facts"] = [];
     for (const [pid, prop] of Object.entries(PROPS)) {
-      for (const c of e.claims?.[pid] ?? []) {
-        if (c.rank === "deprecated" || c.mainsnak.snaktype !== "value") continue; // 「不明」「なし」は使わない
+      for (const c of best(e.claims?.[pid])) {
+        if (c.mainsnak.snaktype !== "value") continue; // 「不明」「なし」は使わない
         const v = c.mainsnak.datavalue?.value;
         const hasRef = (c.references?.length ?? 0) > 0;
         if (pid === "P571") {
@@ -330,9 +344,10 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
     const ok = `${Math.floor(r.lat / OVERVIEW_CELL)}_${Math.floor(r.lon / OVERVIEW_CELL)}`;
     const ol = overview.get(ok) ?? [];
     if (ol.length < OVERVIEW_PER_CELL) {
-      ol.push({ type: "Feature", id: r.id, geometry: feature.geometry,
-        // cell：その名所が入っている区画。地図で引いた状態のタップは座標が丸められていることがあるので、区画はこれで決める
-        properties: { id: r.id, name_ja: r.name_ja, name_en: r.name_en, kind: r.kind, popularity: r.popularity, cell: k } });
+      // 短い形：[ID, 経度, 緯度, 種類, 人気, 区画]（画面の api.ts の loadOverview で地図用の形に戻す。名前は画面で使わないので入れない）
+      // 区画：地図で引いた状態のタップは座標が丸められていることがあるので、開くときの区画はこれで決める
+      const [lon, lat] = feature.geometry.coordinates;
+      ol.push([r.id, Math.round(lon * 1e4) / 1e4, Math.round(lat * 1e4) / 1e4, r.kind, r.popularity, k]);
       overview.set(ok, ol);
     }
   }
@@ -342,7 +357,7 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
     writeFileSync(join(OUT, "cells", `${k}.json`), s);
     cellBytes += Buffer.byteLength(s); maxCell = Math.max(maxCell, Buffer.byteLength(s));
   }
-  const ov = JSON.stringify({ type: "FeatureCollection", features: [...overview.values()].flat() });
+  const ov = JSON.stringify({ rows: [...overview.values()].flat() });
   writeFileSync(join(OUT, "overview.json"), ov);
 
   const starts = areaStarts.flatMap(({ area, starts: found }) => AREAS[area as keyof typeof AREAS].starts.map((s) => {

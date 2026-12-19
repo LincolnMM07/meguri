@@ -21,7 +21,7 @@ export const WORKS_FILE = join(HERE, "..", "data", "works.json");
 export const VERIFIED_FILE = join(CACHE, "works_verified.json");
 /** 倉庫に入っているスポットの ID と名前（load.ts が書き出す） */
 export const PLACES_INDEX = join(CACHE, "places_index.json");
-const UA = "MeguriBot/0.1 (portfolio project; checks that official pages mention a place)";
+const UA = "MeguriBot/0.1 (https://d3q2pdl2rn8h1g.cloudfront.net; portfolio project; checks that official pages mention a place)";
 const WINDOW = 400;
 
 export type WorkType = "anime" | "game";

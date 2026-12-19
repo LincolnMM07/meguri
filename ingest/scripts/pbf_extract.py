@@ -40,6 +40,10 @@ def wanted(tags) -> bool:
         return True
     if tags.get("man_made") == "bridge":
         return True
+    # 公園の印だけのもの（兼六園・後楽園など）。普通の公園も多いので、入れるかどうかは load.ts で
+    # 「Wikidata に文化財の指定（P1435）があるか」で決める
+    if tags.get("leisure") == "park":
+        return True
     return False
 
 

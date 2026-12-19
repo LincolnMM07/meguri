@@ -91,7 +91,8 @@ export function templateText(name: { ja: string; en?: string | null }, kind: Kin
 export function detectKind(typeLabelsJa: string[], osmTags: Record<string, string>): Kind {
   const t = typeLabelsJa.join(" ");
   const religion = osmTags.religion;
-  if (/城/.test(t)) return "castle";
+  // グスク：沖縄の城（首里城など）。「城」の字を含まない
+  if (/城|グスク/.test(t)) return "castle";
   if (/寺|院|仏教/.test(t) || religion === "buddhist") return "temple";
   if (/神社|神宮|大社|稲荷|八幡|天満宮/.test(t) || religion === "shinto") return "shrine";
   if (/庭園|公園/.test(t) || osmTags.leisure === "garden") return "garden";
