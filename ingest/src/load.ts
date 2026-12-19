@@ -21,7 +21,7 @@ import { sslFor } from "../../api/src/db.js";
 import { tagsOf, TAG_THEMES } from "../../api/src/route.js";
 import { ACTIVE_AREAS, AREAS } from "./area.js";
 import { CACHE, PROPS } from "./fetch-shared.js";
-import { detectKind, templateText, type Fact, type Kind } from "./templates.js";
+import { detectKind, notAVisitPlace, templateText, type Fact, type Kind } from "./templates.js";
 import type { Entity, OsmElement } from "./fetch.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -140,7 +140,10 @@ function buildPlaces(b: Bundle, seen: Set<string>) {
     // そのまま OSM の印（religion=shinto など）を使うと「天橋立は神社です」のような間違いになるので、
     // OSM の名前と Wikidata の名前が違うときは、OSM の印を使わず Wikidata の分類だけで種類を決める
     const sameThing = sameName(el.tags.name, nameJa);
-    const kind: Kind = detectKind(facts.filter((f) => f.prop === "type").map((f) => f.label_ja ?? ""), sameThing ? el.tags : {});
+    const typeLabels = facts.filter((f) => f.prop === "type").map((f) => f.label_ja ?? "");
+    const kind: Kind = detectKind(typeLabels, sameThing ? el.tags : {});
+    // 閉館した博物館・今は無い建物・ふだんの仕事の建物（放送局・今の学校など）は、訪ねる名所として出さない
+    if (notAVisitPlace(typeLabels, kind, facts.some((f) => f.prop === "heritage"))) { skipped++; continue; }
     const sources = [
       { kind: "wikidata", url: `https://www.wikidata.org/wiki/${qid}`, revision: e.lastrevid, license: "CC0" },
       { kind: "wikipedia_ja", url: wikiUrl("ja", jaTitle), revision: b.revisions[`ja:${jaTitle}`] ?? null, license: "CC BY-SA 4.0" },

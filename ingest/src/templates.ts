@@ -87,6 +87,19 @@ export function templateText(name: { ja: string; en?: string | null }, kind: Kin
   return { ja: ja.join(""), en: en.join(" "), factIds: [...used] };
 }
 
+/** 観光で訪ねる場所ではないもの（今は無い・閉館した・ふだんの仕事の建物）。地図に入れない理由を返す。文化財の指定があるものは入れる */
+const WORKING_BUILDING = new Set(["放送局", "オフィスビル", "日本の小学校", "日本の中学校", "日本の高等学校", "国立大学", "公共図書館", "研究所", "刑務所", "日本の拘置所"]);
+export function notAVisitPlace(typeLabelsJa: string[], kind: Kind, hasHeritage: boolean): string | null {
+  if (hasHeritage) return null;
+  const t = typeLabelsJa.join(" ");
+  if (/廃止された博物館/.test(t)) return "閉館した博物館";
+  if (/現存しない組織/.test(t)) return "今は無い施設";
+  // 城跡は、建物が無くても訪ねる場所なので入れる
+  if (/破壊・解体された/.test(t) && kind !== "castle") return "今は無い建物";
+  if (typeLabelsJa.length && typeLabelsJa.every((x) => WORKING_BUILDING.has(x))) return "ふだんの仕事の建物";
+  return null;
+}
+
 /** 種類（神社・寺など）を、Wikidata の分類の名前と OSM のタグから決める */
 export function detectKind(typeLabelsJa: string[], osmTags: Record<string, string>): Kind {
   const t = typeLabelsJa.join(" ");
