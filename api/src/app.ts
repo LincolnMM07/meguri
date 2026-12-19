@@ -20,6 +20,17 @@ const WORK_SEARCH_TAG = "work:search";
 /** 住所検索の結果を覚えておく（同じ言葉で何度も聞かない）と、最後に聞いた時刻 */
 const geoCache = new Map<string, Array<{ name: string; detail: string; lat: number; lon: number }>>();
 let geoLast = 0;
+/** ルートの候補として倉庫から取る列（候補の取り方と、近くの候補を探すときで同じ） */
+const CAND_COLS = `p.id, p.name_ja, p.name_en, p.kind, p.popularity,
+              ST_Y(p.geom::geometry) AS lat, ST_X(p.geom::geometry) AS lon,
+              (SELECT min(value::int) FROM facts f WHERE f.place_id=p.id AND f.prop='founded' AND f.status='active') AS founded,
+              EXISTS (SELECT 1 FROM facts f WHERE f.place_id=p.id AND f.prop='heritage' AND f.status='active') AS heritage,
+              (SELECT count(*) FROM facts f WHERE f.place_id=p.id AND f.prop='founded' AND f.status='active') AS founded_n,
+              ARRAY(SELECT value FROM facts f WHERE f.place_id=p.id AND f.prop='heritage' AND f.status='active') AS heritage_q,
+              ARRAY(SELECT coalesce(label_ja,'') FROM facts f WHERE f.place_id=p.id AND f.prop='part_of' AND f.status='active') AS part_of,
+              ARRAY(SELECT coalesce(label_ja,'') FROM facts f WHERE f.place_id=p.id AND f.prop='deity' AND f.status='active') AS deity,
+              ARRAY(SELECT coalesce(label_ja,'') FROM facts f WHERE f.place_id=p.id AND f.prop='type' AND f.status='active') AS types,
+              ARRAY(SELECT substr(prop,6) || ':' || value FROM facts f WHERE f.place_id=p.id AND f.prop LIKE 'work\\_%' AND f.status='active') AS works`;
 const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
 const isLat = (v: number) => Number.isFinite(v) && v >= -90 && v <= 90;
 const isLon = (v: number) => Number.isFinite(v) && v >= -180 && v <= 180;
@@ -92,7 +103,7 @@ export function createApp(db: pg.Pool, config: Config) {
   /** ルート3案。AIは使わない（物語は型の文。AIの物語は後から差し替える） */
   app.post("/routes", async (c) => {
     const body = await c.req.json().catch(() => ({}));
-    const lat = num(body.lat), lon = num(body.lon);
+    let lat = num(body.lat), lon = num(body.lon);
     const minutes = Math.round(num(body.minutes));
     const pace: Pace = PACES.includes(body.pace) ? body.pace : "normal";
     if (!isLat(lat) || !isLon(lon)) return c.json({ error: "出発地点（lat/lon）が正しくありません" }, 400);
@@ -137,25 +148,9 @@ export function createApp(db: pg.Pool, config: Config) {
     // 歩いて行ける範囲（使える時間の半分で往復できる距離）の候補を、倉庫から取る
     const speedKmh = pace === "slow" ? 3.2 : pace === "fast" ? 4.8 : 4.0;
     const reachM = Math.min((speedKmh * 1000 * minutes) / 60 / 2, 6000);
-    const { rows } = await db.query(
-      `SELECT p.id, p.name_ja, p.name_en, p.kind, p.popularity,
-              ST_Y(p.geom::geometry) AS lat, ST_X(p.geom::geometry) AS lon,
-              (SELECT min(value::int) FROM facts f WHERE f.place_id=p.id AND f.prop='founded' AND f.status='active') AS founded,
-              EXISTS (SELECT 1 FROM facts f WHERE f.place_id=p.id AND f.prop='heritage' AND f.status='active') AS heritage,
-              (SELECT count(*) FROM facts f WHERE f.place_id=p.id AND f.prop='founded' AND f.status='active') AS founded_n,
-              ARRAY(SELECT value FROM facts f WHERE f.place_id=p.id AND f.prop='heritage' AND f.status='active') AS heritage_q,
-              ARRAY(SELECT coalesce(label_ja,'') FROM facts f WHERE f.place_id=p.id AND f.prop='part_of' AND f.status='active') AS part_of,
-              ARRAY(SELECT coalesce(label_ja,'') FROM facts f WHERE f.place_id=p.id AND f.prop='deity' AND f.status='active') AS deity,
-              ARRAY(SELECT coalesce(label_ja,'') FROM facts f WHERE f.place_id=p.id AND f.prop='type' AND f.status='active') AS types,
-              ARRAY(SELECT substr(prop,6) || ':' || value FROM facts f WHERE f.place_id=p.id AND f.prop LIKE 'work\\_%' AND f.status='active') AS works
-       FROM places p
-       -- 道の駅は車で寄る場所なので、歩くルートには入れない（地図・検索・スタンプでは出る）
-       WHERE p.status='active' AND p.kind <> 'roadside' AND ST_DWithin(p.geom, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography, $3)`,
-      [lon, lat, reachM],
-    );
     // スポットから出発するときは、そのスポットを立ち寄り先に入れない（出発地点として、もういるので）
-    const startPlaceId = typeof body.startPlaceId === "string" ? body.startPlaceId : null;
-    const cands: Candidate[] = rows.filter((r) => r.id !== startPlaceId).map((r) => {
+    let startPlaceId = typeof body.startPlaceId === "string" ? body.startPlaceId : null;
+    const toCand = (r: Record<string, any>): Candidate => {
       // 年に諸説あるものは、時代順の並べ替えにも時代のテーマにも使わない
       const founded = Number(r.founded_n) === 1 ? r.founded : null;
       return {
@@ -163,21 +158,49 @@ export function createApp(db: pg.Pool, config: Config) {
         lat: r.lat, lon: r.lon, founded, heritage: r.heritage,
         tags: tagsOf({
           founded, heritage: r.heritage_q, partOf: r.part_of, deity: r.deity, kind: r.kind, types: r.types,
-          works: (r.works as string[]).map((s) => { const [type, key] = s.split(":"); return { type, key }; }),
-        }).concat(workKeys && (r.works as string[]).some((s) => workKeys!.has(s.split(":")[1])) ? [WORK_SEARCH_TAG] : []),
+          works: (r.works as string[]).map((x) => { const [type, key] = x.split(":"); return { type, key }; }),
+        }).concat(workKeys && (r.works as string[]).some((x) => workKeys!.has(x.split(":")[1])) ? [WORK_SEARCH_TAG] : []),
       };
-    });
-    // 作品名から作るとき、歩ける範囲にその作品の場所がなければ、場所の名前を伝える
+    };
+    const fetchCands = async (la: number, lo: number) => (await db.query(
+      `SELECT ${CAND_COLS} FROM places p
+       -- 道の駅は車で寄る場所なので、歩くルートには入れない（地図・検索・スタンプでは出る）
+       WHERE p.status='active' AND p.kind <> 'roadside' AND ST_DWithin(p.geom, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography, $3)`,
+      [lo, la, reachM],
+    )).rows.filter((r) => r.id !== startPlaceId).map(toCand);
+    let cands = await fetchCands(lat, lon);
+    /** 出発地点を自動で変えたとき、画面に伝える（作品の場所から始める） */
+    let startUsed: { lat: number; lon: number; name_ja: string; name_en: string | null; id: string } | null = null;
+    // 作品名から作るとき、歩ける範囲にその作品の場所がなければ、出発地点にいちばん近い、その作品の場所から始める
     if (workKeys && !cands.some((x) => x.tags?.includes(WORK_SEARCH_TAG))) {
-      const ps = (await db.query(
-        `SELECT DISTINCT p.name_ja, p.popularity FROM facts f JOIN places p ON p.id=f.place_id
-         WHERE f.status='active' AND p.status='active' AND f.prop LIKE 'work\\_%' AND f.value = ANY($1) ORDER BY p.popularity DESC LIMIT 5`,
-        [[...workKeys]],
-      )).rows.map((x) => x.name_ja as string);
-      return c.json({ routes: [], estimate: null, notice: {
-        ja: `「${workText}」の場所（${ps.join("・")}）は、出発地点から歩ける範囲にありません。「出発地点」を、その近くの駅か地図の場所にしてください。`,
-        en: `The places for "${workText}" (${ps.join(", ")}) are not within walking range. Set "Start from" near them.` } });
+      const p0 = (await db.query(
+        `SELECT p.id, p.name_ja, p.name_en, ST_Y(p.geom::geometry) AS lat, ST_X(p.geom::geometry) AS lon FROM places p
+         WHERE p.status='active' AND p.kind <> 'roadside' AND EXISTS (SELECT 1 FROM facts f WHERE f.place_id=p.id AND f.status='active' AND f.prop LIKE 'work\\_%' AND f.value = ANY($1))
+         ORDER BY p.geom <-> ST_SetSRID(ST_MakePoint($2,$3),4326)::geography LIMIT 1`,
+        [[...workKeys], lon, lat],
+      )).rows[0];
+      if (p0) {
+        startUsed = { lat: p0.lat, lon: p0.lon, name_ja: p0.name_ja, name_en: p0.name_en, id: p0.id };
+        lat = p0.lat; lon = p0.lon; startPlaceId = null;
+        cands = await fetchCands(lat, lon);
+      }
     }
+    /**
+     * 歩ける範囲にテーマに合う場所がないときの、出発地点に近い順の候補（5か所）。押すとそこから作れる。
+     * 近い 4000か所を距離の順に取り、ルートと同じ決め方（tagsOf・種類）で合うものだけを残す
+     */
+    const suggestNear = async () => {
+      const near = (await db.query(
+        `SELECT ${CAND_COLS}, ST_Distance(p.geom, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography) AS dist FROM places p
+         WHERE p.status='active' AND p.kind <> 'roadside'
+         ORDER BY p.geom <-> ST_SetSRID(ST_MakePoint($1,$2),4326)::geography LIMIT 4000`,
+        [lon, lat],
+      )).rows;
+      const fits = (x: Candidate) => (tag ? x.tags?.includes(tag) : theme.kinds ? theme.kinds.includes(x.kind) : true);
+      return near.map((r) => ({ c: toCand(r), km: Math.round(Number(r.dist) / 100) / 10 })).filter((x) => fits(x.c)).slice(0, 5)
+        .map((x) => ({ id: x.c.id, name_ja: x.c.name_ja, name_en: x.c.name_en, lat: x.c.lat, lon: x.c.lon, km: x.km }));
+    };
+
     // 近くに1件もないとき：対応している地域の外にいる。いちばん近いスポットまでの距離を返して、画面で案内する
     if (cands.length === 0) {
       const near = await db.query(
@@ -189,6 +212,7 @@ export function createApp(db: pg.Pool, config: Config) {
       return c.json({
         routes: [],
         outOfArea: { nearestKm },
+        suggest: await suggestNear(),
         notice: {
           ja: `出発地点の近くには、まだスポットがありません（いちばん近いスポットまで約${nearestKm}km）。めぐりが今対応している地域は、${area.ja}です。上の「出発地点」で、近くの駅を選んでください。`,
           en: `There are no places near your start point yet (the nearest is about ${nearestKm} km away). Meguri currently covers: ${area.en}. Choose a nearby station under "Start from" above.`,
@@ -198,12 +222,17 @@ export function createApp(db: pg.Pool, config: Config) {
     }
 
     const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: workKeys ? null : theme.kinds, tag: workKeys ? WORK_SEARCH_TAG : tag, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds) });
+    const suggest = routes.length === 0 && (tag || theme.kinds) ? await suggestNear() : [];
     return c.json({
-      routes,
-      notice: workKeys && routes.length
+      routes, suggest, startUsed,
+      notice: startUsed && routes.length
+        ? { ja: `出発地点の近くに「${workText}」の場所がないので、いちばん近い「${startUsed.name_ja}」から始めます。`, en: `No places for "${workText}" near your start, so the route starts at ${startUsed.name_en ?? startUsed.name_ja}, the nearest one.` }
+        : workKeys && routes.length
         ? workNotice ?? { ja: `「${workText}」の舞台・ロケ地をめぐります。出典は各スポットの「事実」から開けます。`, en: `Visiting the places of "${workText}". Open the source from "Facts" on each place.` }
         : routes.length === 0 && (theme.kinds || tag || workKeys)
-        ? { ja: "出発地点から歩ける範囲に、このテーマに合うスポットが足りませんでした。出発地点か時間を変えてみてください。", en: "Not enough places for this theme within walking range. Try another start point or more time." }
+        ? suggest.length
+          ? { ja: "出発地点から歩ける範囲に、このテーマに合うスポットがありませんでした。下の、近い順の場所を押すと、そこから始まるルートを作ります。", en: "No matching places within walking range. Tap one of the nearest places below to start a route there." }
+          : { ja: "出発地点から歩ける範囲に、このテーマに合うスポットが足りませんでした。出発地点か時間を変えてみてください。", en: "Not enough places for this theme within walking range. Try another start point or more time." }
         : tag && isTagTheme(tag) && !WORK_TYPES.includes(tag)
           ? { ja: `「${TAG_THEMES[tag].ja}」は、Wikidata の事実（出典つき）から選んでいます。くわしくは各スポットの「事実」を見てください。`, en: `"${TAG_THEMES[tag].en}" is chosen from sourced Wikidata facts. See "Facts" on each place.` }
           : tag

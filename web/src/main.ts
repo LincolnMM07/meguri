@@ -56,6 +56,8 @@ const state = {
   activeRoute: 0,
   routeNotice: null as api.Bilingual | null,
   routeEstimate: null as api.Bilingual | null,
+  /** 歩ける範囲にないときの、近い順の場所（押すとそこから作る） */
+  suggest: [] as api.Suggest[],
 };
 
 // ---- 地図 ----
@@ -87,12 +89,7 @@ map.on("load", async () => {
     if (!$("#panel-stamps").hidden) renderStamps();
     state.overview = await api.loadOverview(state.meta.version);
   } catch { toast(t("error")); }
-  // 出発地点の仮の値を、地図の真ん中にいちばん近い駅にする
-  if (!state.start.key) {
-    const c = map.getCenter();
-    const s = nearestStart(c.lat, c.lng);
-    if (s) setStart(s.key, s.lat, s.lon, null, false);
-  }
+  ensureStart();
   renderRoute();
   map.addSource("spots", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   map.addLayer({
@@ -231,7 +228,7 @@ function startFeature(): GeoJSON.Feature {
 function setStart(key: StartKey, lat: number, lon: number, name: api.Bilingual | null, fly = true, placeId?: string) {
   state.start = { key, lat, lon, name, placeId };
   (map.getSource("start") as GeoJSONSource | undefined)?.setData(startFeature());
-  state.routes = []; state.routeNotice = null; state.routeEstimate = null;
+  state.routes = []; state.routeNotice = null; state.routeEstimate = null; state.suggest = [];
   drawRoute();
   if (fly) map.easeTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 14), duration: 600 });
 }
@@ -457,6 +454,7 @@ function renderRoute() {
       <button class="btn primary wide" type="submit">${esc(t("makeRoute"))}</button>
     </form>
     ${state.routeNotice ? `<p class="notice">${esc(state.routeNotice[lang])}</p>` : ""}
+    ${state.suggest.length ? `<div class="suggest">${state.suggest.map((x, i) => `<button class="geo-hit sug" type="button" data-i="${i}"><b>📍 ${esc(lang === "en" ? x.name_en ?? x.name_ja : x.name_ja)}</b><small>${esc(t("suggestFrom"))} ${x.km}km</small></button>`).join("")}</div>` : ""}
     ${state.routes.length ? `
       <div class="route-tabs">${state.routes.map((x, i) => `<button class="route-tab ${i === state.activeRoute ? "active" : ""}" data-i="${i}" style="--c:${ROUTE_COLOR[x.variant]}" type="button">${esc(x.title[lang])}<small>${x.stops.length}${lang === "en" ? " stops" : "か所"}・${fmtMin(x.totalMin)}</small></button>`).join("")}</div>
       ${r ? `<div class="route-detail">
@@ -508,6 +506,14 @@ function renderRoute() {
   };
   $("#geo-btn").addEventListener("click", geoRun);
   ($("#geo-q") as HTMLInputElement).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); geoRun(); } });
+  // 近い順の場所を押したら、そこを出発地点にしてすぐ作る（その場所も立ち寄り先に入る）
+  el.querySelectorAll<HTMLButtonElement>(".sug").forEach((b) => b.addEventListener("click", () => {
+    const x = state.suggest[Number(b.dataset.i)];
+    saveForm(f);
+    setStart("spot", x.lat, x.lon, { ja: x.name_ja, en: x.name_en ?? x.name_ja });
+    renderRoute();
+    doPlan($("#route-form") as HTMLFormElement);
+  }));
   el.querySelectorAll<HTMLButtonElement>(".route-tab").forEach((b) => b.addEventListener("click", () => { state.activeRoute = Number(b.dataset.i); drawRoute(); renderRoute(); }));
   el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => {
     const s = r?.stops.find((x) => x.id === b.dataset.id);
@@ -585,17 +591,28 @@ function mapsLink(r: api.Route) {
   return `https://www.google.com/maps/dir/?${p}`;
 }
 
+/** 出発地点の仮の値を、地図の真ん中にいちばん近い駅にする（まだ決まっていないときだけ。決めたあとのルートは消さない） */
+function ensureStart() {
+  if (state.start.key) return;
+  const c = map.getCenter();
+  const s = nearestStart(c.lat, c.lng);
+  if (s) setStart(s.key, s.lat, s.lon, null, false);
+}
+
 async function doPlan(f: HTMLFormElement) {
   saveForm(f);
+  ensureStart();
   state.pickStart = false;
   const btn = f.querySelector("button[type=submit]") as HTMLButtonElement;
   btn.disabled = true; btn.textContent = t("making");
   try {
     const res = await api.planRoutes({ lat: state.start.lat, lon: state.start.lon, startPlaceId: state.start.placeId ?? null, ...form });
     if (res.error) { toast(res.error); return; }
+    // 作品の場所から始めたときは、地図の出発地点もそこに動かす
+    if (res.startUsed) setStart("spot", res.startUsed.lat, res.startUsed.lon, { ja: res.startUsed.name_ja, en: res.startUsed.name_en ?? res.startUsed.name_ja });
     state.routes = res.routes; state.activeRoute = 0;
-    state.routeNotice = res.notice; state.routeEstimate = res.estimate;
-    if (!res.routes.length && !res.outOfArea) toast(t("noRoute"));
+    state.routeNotice = res.notice; state.routeEstimate = res.estimate; state.suggest = res.suggest ?? [];
+    if (!res.routes.length && !res.outOfArea && !res.notice) toast(t("noRoute"));
     drawRoute();
   } catch { toast(t("error")); }
   finally { renderRoute(); }

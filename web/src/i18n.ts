@@ -133,6 +133,7 @@ const dict = {
   geoNone: { ja: "見つかりませんでした。ほかの言い方で探すか、地図をタップしてください", en: "Nothing found. Try other words or tap the map" },
   geoBusy: { ja: "いま住所の検索が混んでいます。少しあとでもう一度押してください", en: "The address search is busy. Please try again shortly" },
   geoCredit: { ja: "住所の検索：OpenStreetMap（Nominatim）。押すと、そこが出発地点になります", en: "Search by OpenStreetMap (Nominatim). Tap one to start there" },
+  suggestFrom: { ja: "ここから作る・出発地点から約", en: "Start here · about" },
   devLoc: { ja: "テスト用：地図をタップした場所を現在地にする", en: "Test mode: tap the map to set your location" },
   devLocOn: { ja: "地図をタップして現在地を決めてください", en: "Tap the map to set your location" },
   attribution: { ja: "事実：Wikidata（CC0）／解説の元：Wikipedia（CC BY-SA）", en: "Facts: Wikidata (CC0) / Source: Wikipedia (CC BY-SA)" },
