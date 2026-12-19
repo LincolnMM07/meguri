@@ -42,17 +42,95 @@ export const AREAS = {
       st("inari", "稲荷駅（JR）", "Inari Station (JR)", "Q510674", "伏見", "Fushimi"),
       st("chushojima", "中書島駅", "Chushojima Station", "Q2093385", "伏見", "Fushimi"),
       st("uji", "宇治駅（京阪）", "Uji Station (Keihan)", "Q2218758", "宇治", "Uji"),
-      st("kameoka", "亀岡駅", "Kameoka Station", "Q1043696", "府の中部・北部", "Central & northern Kyoto Pref."),
-      st("fukuchiyama", "福知山駅", "Fukuchiyama Station", "Q1131673", "府の中部・北部", "Central & northern Kyoto Pref."),
-      st("higashimaizuru", "東舞鶴駅", "Higashi-Maizuru Station", "Q5753681", "府の中部・北部", "Central & northern Kyoto Pref."),
-      st("amanohashidate", "天橋立駅", "Amanohashidate Station", "Q4739922", "府の中部・北部", "Central & northern Kyoto Pref."),
+      st("kameoka", "亀岡駅", "Kameoka Station", "Q1043696", "京都府の中部・北部", "Central & northern Kyoto Pref."),
+      st("fukuchiyama", "福知山駅", "Fukuchiyama Station", "Q1131673", "京都府の中部・北部", "Central & northern Kyoto Pref."),
+      st("higashimaizuru", "東舞鶴駅", "Higashi-Maizuru Station", "Q5753681", "京都府の中部・北部", "Central & northern Kyoto Pref."),
+      st("amanohashidate", "天橋立駅", "Amanohashidate Station", "Q4739922", "京都府の中部・北部", "Central & northern Kyoto Pref."),
+    ],
+  },
+  // 関西（2026-12-19 に足した）。四角は Nominatim の府県の境界の範囲を、少し外側に丸めたもの
+  osaka: {
+    name_ja: "大阪府", name_en: "Osaka Prefecture",
+    iso: "JP-27",
+    box: { south: 34.27, west: 135.02, north: 35.06, east: 135.75 },
+    tile: 0.2,
+    starts: [
+      st("osaka", "大阪駅", "Osaka Station", "Q801694", "大阪市", "Osaka City"),
+      st("shin_osaka", "新大阪駅", "Shin-Osaka Station", "Q801438", "大阪市", "Osaka City"),
+      st("namba", "難波駅（南海）", "Namba Station (Nankai)", "Q20079977", "大阪市", "Osaka City"),
+      st("tennoji", "天王寺駅", "Tennoji Station", "Q1132328", "大阪市", "Osaka City"),
+      st("osakajokoen", "大阪城公園駅", "Osakajo-koen Station", "Q1131304", "大阪市", "Osaka City"),
+      st("takatsuki", "高槻駅", "Takatsuki Station", "Q1071995", "大阪府の北", "Northern Osaka Pref."),
+      st("hirakatashi", "枚方市駅", "Hirakatashi Station", "Q1825125", "大阪府の北", "Northern Osaka Pref."),
+      st("sakai", "堺駅（南海）", "Sakai Station (Nankai)", "Q7402765", "大阪府の南", "Southern Osaka Pref."),
+      st("kishiwada", "岸和田駅", "Kishiwada Station", "Q6416611", "大阪府の南", "Southern Osaka Pref."),
+    ],
+  },
+  hyogo: {
+    name_ja: "兵庫県", name_en: "Hyogo Prefecture",
+    iso: "JP-28",
+    box: { south: 34.01, west: 134.25, north: 35.88, east: 135.47 },
+    tile: 0.2,
+    starts: [
+      st("sannomiya", "三ノ宮駅", "Sannomiya Station", "Q14616729", "神戸・阪神", "Kobe & Hanshin"),
+      st("kobe", "神戸駅", "Kobe Station", "Q1072984", "神戸・阪神", "Kobe & Hanshin"),
+      st("nishinomiyakitaguchi", "西宮北口駅", "Nishinomiya-Kitaguchi Station", "Q7040671", "神戸・阪神", "Kobe & Hanshin"),
+      st("arimaonsen", "有馬温泉駅", "Arima Onsen Station", "Q4790676", "神戸・阪神", "Kobe & Hanshin"),
+      st("akashi", "明石駅", "Akashi Station", "Q1155118", "明石・姫路", "Akashi & Himeji"),
+      st("himeji", "姫路駅", "Himeji Station", "Q119301", "明石・姫路", "Akashi & Himeji"),
+      st("toyooka", "豊岡駅", "Toyooka Station", "Q871612", "但馬", "Tajima"),
+      st("kinosakionsen", "城崎温泉駅", "Kinosaki Onsen Station", "Q1055689", "但馬", "Tajima"),
+    ],
+  },
+  nara: {
+    name_ja: "奈良県", name_en: "Nara Prefecture",
+    iso: "JP-29",
+    box: { south: 33.85, west: 135.53, north: 34.79, east: 136.23 },
+    tile: 0.2,
+    starts: [
+      st("kintetsunara", "近鉄奈良駅", "Kintetsu-Nara Station", "Q6414371", "奈良市・天理", "Nara City & Tenri"),
+      st("nara", "奈良駅", "Nara Station", "Q1150978", "奈良市・天理", "Nara City & Tenri"),
+      st("tenri", "天理駅", "Tenri Station", "Q4188394", "奈良市・天理", "Nara City & Tenri"),
+      st("horyuji", "法隆寺駅", "Horyuji Station", "Q856458", "斑鳩・飛鳥・桜井", "Ikaruga, Asuka & Sakurai"),
+      st("kashiharajingumae", "橿原神宮前駅", "Kashiharajingu-mae Station", "Q6374283", "斑鳩・飛鳥・桜井", "Ikaruga, Asuka & Sakurai"),
+      st("sakurai", "桜井駅", "Sakurai Station", "Q5361714", "斑鳩・飛鳥・桜井", "Ikaruga, Asuka & Sakurai"),
+    ],
+  },
+  shiga: {
+    name_ja: "滋賀県", name_en: "Shiga Prefecture",
+    iso: "JP-25",
+    box: { south: 34.79, west: 135.76, north: 35.71, east: 136.46 },
+    tile: 0.2,
+    starts: [
+      st("otsu", "大津駅", "Otsu Station", "Q1042976", "大津・湖南", "Otsu & southern Lake Biwa"),
+      st("hieizansakamoto", "比叡山坂本駅", "Hieizan-Sakamoto Station", "Q5367380", "大津・湖南", "Otsu & southern Lake Biwa"),
+      st("ishiyama", "石山駅", "Ishiyama Station", "Q740087", "大津・湖南", "Otsu & southern Lake Biwa"),
+      st("kusatsu", "草津駅", "Kusatsu Station", "Q775813", "大津・湖南", "Otsu & southern Lake Biwa"),
+      st("omihachiman", "近江八幡駅", "Omi-Hachiman Station", "Q1042782", "湖東・湖北", "Eastern & northern Lake Biwa"),
+      st("hikone", "彦根駅", "Hikone Station", "Q1131151", "湖東・湖北", "Eastern & northern Lake Biwa"),
+      st("nagahama", "長浜駅", "Nagahama Station", "Q1037083", "湖東・湖北", "Eastern & northern Lake Biwa"),
+    ],
+  },
+  wakayama: {
+    name_ja: "和歌山県", name_en: "Wakayama Prefecture",
+    iso: "JP-30",
+    box: { south: 33.23, west: 134.88, north: 34.40, east: 136.33 },
+    tile: 0.2,
+    starts: [
+      st("wakayama", "和歌山駅", "Wakayama Station", "Q1044107", "和歌山市・高野山", "Wakayama City & Koyasan"),
+      st("wakayamashi", "和歌山市駅", "Wakayamashi Station", "Q3455721", "和歌山市・高野山", "Wakayama City & Koyasan"),
+      st("koyasan", "高野山駅", "Koyasan Station", "Q6455335", "和歌山市・高野山", "Wakayama City & Koyasan"),
+      st("kiitanabe", "紀伊田辺駅", "Kii-Tanabe Station", "Q2888653", "南紀", "Nanki"),
+      st("shirahama", "白浜駅", "Shirahama Station", "Q2888561", "南紀", "Nanki"),
+      st("kiikatsuura", "紀伊勝浦駅", "Kii-Katsuura Station", "Q2584999", "南紀", "Nanki"),
+      st("shingu", "新宮駅", "Shingu Station", "Q5357415", "南紀", "Nanki"),
     ],
   },
 } as const satisfies Record<string, Area>;
 
 export type AreaId = keyof typeof AREAS;
 /** 今、仕入れて公開している地域 */
-export const ACTIVE_AREAS: AreaId[] = ["kyoto"];
+export const ACTIVE_AREAS: AreaId[] = ["kyoto", "osaka", "hyogo", "nara", "shiga", "wakayama"];
 
 /** 四角を tile 度ごとに分ける。名前は位置から決まるので、途中で止めても同じ名前で続きから取れる */
 export function tilesOf(a: Area): Array<{ id: string; south: number; west: number; north: number; east: number }> {

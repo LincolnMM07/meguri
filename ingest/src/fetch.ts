@@ -13,6 +13,9 @@
  * Wikidata の SPARQL は障害で止まりやすいので使わない。
  *
  * 使い方：npm run fetch -w ingest [-- 地域 ...]（省略すると ACTIVE_AREAS のすべて）
+ *
+ * --pbf=<ファイル>：Overpass に問い合わせず、地図ファイル（Geofabrik の .osm.pbf）から
+ *   scripts/pbf_extract.py で取り出したもの（.json）を使う。広い地域を取るときはこちら（相手のサーバーに負担をかけない）
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +24,8 @@ import { CACHE, PROPS } from "./fetch-shared.js";
 
 const UA = "Meguri/0.2 (portfolio prototype; small batched requests)";
 const REFRESH = process.argv.includes("--refresh");
+const PBF = process.argv.find((a) => a.startsWith("--pbf="))?.slice(6);
+let pbfCache: { source: string; elements: OsmElement[] } | null = null;
 const OVERPASS_GAP_MS = 4000;
 const WIKI_GAP_MS = 1000;
 
@@ -217,31 +222,39 @@ async function fetchArea(areaId: AreaId) {
   // 1. OSM：タイルごと
   const allTiles = tilesOf(area);
   const tiles = allTiles.filter((t) => tileTouches(boundary, t));
-  console.log(`1. OpenStreetMap から ${area.name_ja} の寺社・名所を取得（${tiles.length} タイル。県に掛からない ${allTiles.length - tiles.length} タイルは飛ばす）`);
   const elements = new Map<string, OsmElement>();
   let fetchedTiles = 0;
-  for (const l of LAYERS) mkdirSync(layerDir(l, areaId), { recursive: true });
-  for (const [i, t] of tiles.entries()) {
-    const files = LAYERS.map((l) => join(layerDir(l, areaId), `${t.id}.json`));
-    const missing = LAYERS.filter((_, k) => REFRESH || !existsSync(files[k]));
-    if (missing.length === LAYERS.length) {
-      // どちらもまだ：まとめて1回で聞き、base 側に全部、extra 側には空を保存する
-      if (fetchedTiles++ > 0) await sleep(OVERPASS_GAP_MS);
-      const els = await tileElements(t, 0, ALL_LAYERS);
-      writeFileSync(files[0], JSON.stringify({ elements: els }));
-      writeFileSync(files[1], JSON.stringify({ elements: [] }));
-      console.log(`   タイル ${i + 1}/${tiles.length}（${t.id}）：${els.length} 件`);
-    } else {
-      for (const layer of missing) {
+  if (PBF) {
+    // 地図ファイルから取り出したもの（日本全体）から、県の中だけを残す
+    pbfCache ??= readJson(PBF, { source: "", elements: [] as OsmElement[] });
+    console.log(`1. 地図ファイル（${pbfCache.source}）から ${area.name_ja} の寺社・名所を取り出す`);
+    for (const e of pbfCache.elements) if (inside(e)) elements.set(`${e.type}/${e.id}`, e);
+    stats.osmSource = 1;
+  } else {
+    console.log(`1. OpenStreetMap から ${area.name_ja} の寺社・名所を取得（${tiles.length} タイル。県に掛からない ${allTiles.length - tiles.length} タイルは飛ばす）`);
+    for (const l of LAYERS) mkdirSync(layerDir(l, areaId), { recursive: true });
+    for (const [i, t] of tiles.entries()) {
+      const files = LAYERS.map((l) => join(layerDir(l, areaId), `${t.id}.json`));
+      const missing = LAYERS.filter((_, k) => REFRESH || !existsSync(files[k]));
+      if (missing.length === LAYERS.length) {
+        // どちらもまだ：まとめて1回で聞き、base 側に全部、extra 側には空を保存する
         if (fetchedTiles++ > 0) await sleep(OVERPASS_GAP_MS);
-        const els = await tileElements(t, 0, layer);
-        writeFileSync(files[LAYERS.indexOf(layer)], JSON.stringify({ elements: els }));
-        console.log(`   ${layer.key} タイル ${i + 1}/${tiles.length}（${t.id}）：${els.length} 件`);
+        const els = await tileElements(t, 0, ALL_LAYERS);
+        writeFileSync(files[0], JSON.stringify({ elements: els }));
+        writeFileSync(files[1], JSON.stringify({ elements: [] }));
+        console.log(`   タイル ${i + 1}/${tiles.length}（${t.id}）：${els.length} 件`);
+      } else {
+        for (const layer of missing) {
+          if (fetchedTiles++ > 0) await sleep(OVERPASS_GAP_MS);
+          const els = await tileElements(t, 0, layer);
+          writeFileSync(files[LAYERS.indexOf(layer)], JSON.stringify({ elements: els }));
+          console.log(`   ${layer.key} タイル ${i + 1}/${tiles.length}（${t.id}）：${els.length} 件`);
+        }
       }
-    }
-    // base を先に入れるので、同じ OSM の要素は base の方が残る
-    for (const f of files) for (const e of readJson(f, { elements: [] as OsmElement[] }).elements) {
-      if (inside(e) && !elements.has(`${e.type}/${e.id}`)) elements.set(`${e.type}/${e.id}`, e);
+      // base を先に入れるので、同じ OSM の要素は base の方が残る
+      for (const f of files) for (const e of readJson(f, { elements: [] as OsmElement[] }).elements) {
+        if (inside(e) && !elements.has(`${e.type}/${e.id}`)) elements.set(`${e.type}/${e.id}`, e);
+      }
     }
   }
   const osm = [...elements.values()];
