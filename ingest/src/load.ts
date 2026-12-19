@@ -56,6 +56,8 @@ function yearOf(v: unknown): string | null {
 /** 場所として扱わない分類：人間、世界遺産（まとまり）、名数、一覧、文化財の集まり */
 // Q18247357 = 建物・構造物のグループ（例：古都京都の文化財）
 const NOT_A_PLACE = new Set(["Q5", "Q9259", "Q1261026", "Q13406463", "Q17489160", "Q18247357"]);
+/** 船の分類（船・戦艦・巡洋艦・軽巡洋艦・重巡洋艦・駆逐艦・潜水艦・航空母艦） */
+const SHIP_TYPES = new Set(["Q11446", "Q182531", "Q104843", "Q778129", "Q1196071", "Q174736", "Q2811", "Q17205"]);
 
 /** 2つの名前が同じものを指しているか（空白・全角半角・かっこ書きの違いは無視する） */
 export function sameName(a: string | undefined, b: string): boolean {
@@ -110,6 +112,14 @@ function buildPlaces(b: Bundle, seen: Set<string>) {
     // OSM ではお墓や碑に「その人物」の Wikidata ID が付いていることがあり、そのまま使うと「崇徳天皇は神社です」のような間違いになる
     const types = best(e.claims?.P31).map((c) => (c.mainsnak.datavalue?.value as { id?: string })?.id).filter(Boolean) as string[];
     if (!e.claims?.P625?.length || types.some((t) => NOT_A_PLACE.has(t))) { skipped++; continue; }
+    // 船：OpenStreetMap で船そのもの（展示の船・見える沈没船）のときだけ入れる。
+    // - 海の底の沈没船（引き潮でも見えない）は、歩いて行けない（QGIS の点検で見つかった：軽巡洋艦「長良」）
+    // - 船の記念碑や砲身の展示に、船の Wikidata ID が付いていることがある。そのまま使うと、碑の前で「長門は戦艦です」と出てしまう
+    if (types.some((t) => SHIP_TYPES.has(t))) {
+      const isShipItself = el.tags.historic === "ship" || el.tags.historic === "wreck";
+      const underwater = el.tags.historic === "wreck" && el.tags["wreck:visible_at_low_tide"] !== "yes";
+      if (!isShipItself || underwater) { skipped++; continue; }
+    }
     // 寺社の土地・文化財の印・橋だけで見つかったもの（追加の種類）のうち、ほかの名所の一部（本殿・唐門など）は入れない。
     // 本体の名所があれば十分で、「本殿」のような名前だけの名所が並ぶと分かりにくいため。
     // 寺社・史跡などの印があるもの（塔頭など）は、前から入れているので、この決まりは当てない
