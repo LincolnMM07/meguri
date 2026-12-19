@@ -40,6 +40,8 @@ type Bundle = {
   labels: Record<string, { ja?: string; en?: string; enwiki?: boolean }>;
   revisions: Record<string, number>;
   starts: Record<string, { lat: number; lon: number }>;
+  /** 別名（検索用）。古い束にはない */
+  aliases?: Record<string, string[]>;
 };
 
 /** Wikidata の時刻（例："+1601-00-00T00:00:00Z"、精度 9＝年）から年を取り出す。年より粗いものは使わない */
@@ -65,7 +67,7 @@ const wikiUrl = (lang: string, title: string) => `https://${lang}.wikipedia.org/
 const chunks = <T>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
 type PlaceRow = {
-  id: string; name_ja: string; name_en: string | null; kind: Kind; popularity: number; osm_ref: string;
+  id: string; name_ja: string; name_en: string | null; kind: Kind; popularity: number; osm_ref: string; aliases: string | null;
   jawiki: string; enwiki: string | null; lon: number; lat: number;
   facts: Array<Omit<Fact, "id"> & { has_reference: boolean }>;
   sources: Array<{ kind: string; url: string; revision: number | null; license: string }>;
@@ -145,6 +147,8 @@ function buildPlaces(b: Bundle, seen: Set<string>) {
     ];
     out.push({
       id: qid, name_ja: nameJa, name_en: e.labels?.en?.value ?? null, kind, popularity: b.siteCounts[qid] ?? 0,
+      // 検索用の別名：Wikidata の別名と、日本語版 Wikipedia の記事名（名前と違うときだけ）
+      aliases: [...new Set([...(b.aliases?.[qid] ?? []), jaTitle.replace(/\s+\([^()]+\)$/, "")])].filter((x) => x !== nameJa).join("|") || null,
       osm_ref: `${el.type}/${el.id}`, jawiki: wikiUrl("ja", jaTitle), enwiki: enTitle ? wikiUrl("en", enTitle) : null,
       lon, lat, facts, sources,
     });
@@ -188,17 +192,17 @@ async function main() {
   // スポット（まとめて）
   for (const part of chunks(places, 1000)) {
     await db.query(
-      `INSERT INTO places (id, name_ja, name_en, kind, popularity, osm_ref, jawiki, enwiki, geom, updated_at)
+      `INSERT INTO places (id, name_ja, name_en, kind, popularity, osm_ref, jawiki, enwiki, geom, aliases, updated_at)
        SELECT id, name_ja, name_en, kind, popularity, osm_ref, jawiki, enwiki,
-              ST_SetSRID(ST_MakePoint(lon, lat), 4326)::geography, now()
-       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::int[], $6::text[], $7::text[], $8::text[], $9::float8[], $10::float8[])
-         AS t(id, name_ja, name_en, kind, popularity, osm_ref, jawiki, enwiki, lon, lat)
+              ST_SetSRID(ST_MakePoint(lon, lat), 4326)::geography, aliases, now()
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::int[], $6::text[], $7::text[], $8::text[], $9::float8[], $10::float8[], $11::text[])
+         AS t(id, name_ja, name_en, kind, popularity, osm_ref, jawiki, enwiki, lon, lat, aliases)
        ON CONFLICT (id) DO UPDATE SET name_ja=EXCLUDED.name_ja, name_en=EXCLUDED.name_en, kind=EXCLUDED.kind,
          popularity=EXCLUDED.popularity, osm_ref=EXCLUDED.osm_ref, jawiki=EXCLUDED.jawiki, enwiki=EXCLUDED.enwiki,
-         geom=EXCLUDED.geom, status='active', updated_at=now()`,
+         geom=EXCLUDED.geom, aliases=EXCLUDED.aliases, status='active', updated_at=now()`,
       [part.map((p) => p.id), part.map((p) => p.name_ja), part.map((p) => p.name_en), part.map((p) => p.kind),
         part.map((p) => p.popularity), part.map((p) => p.osm_ref), part.map((p) => p.jawiki), part.map((p) => p.enwiki),
-        part.map((p) => p.lon), part.map((p) => p.lat)],
+        part.map((p) => p.lon), part.map((p) => p.lat), part.map((p) => p.aliases)],
     );
   }
   // 今回の仕入れに入っていないスポットは、地図から外す（スタンプの記録は残すので、消さずに status を変える）

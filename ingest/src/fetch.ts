@@ -312,6 +312,24 @@ async function fetchArea(areaId: AreaId) {
   const entities: Record<string, Entity> = {};
   for (const q of qids) if (ent.data[q]) entities[q] = ent.data[q]!;
 
+  // 3b. 別名（検索で使う。例：大坂城の別名「大阪城」）。日本語版 Wikipedia の記事があるもの（＝地図に出す候補）だけ
+  const aliasStore = store<string[]>(`wd_aliases_${areaId}.json`);
+  const aliasTodo = aliasStore.missing(qids.filter((q) => entities[q]?.sitelinks?.jawiki));
+  console.log(`3b. Wikidata から別名を取得（あと ${aliasTodo.length} 件）`);
+  for (const part of chunks(aliasTodo, 50)) {
+    const data = (await http(`https://www.wikidata.org/w/api.php?${new URLSearchParams({
+      action: "wbgetentities", ids: part.join("|"), props: "aliases", languages: "ja|en", format: "json",
+    })}`)) as { entities: Record<string, { aliases?: Record<string, Array<{ value: string }>> }> };
+    for (const q of part) {
+      const a = data.entities[q]?.aliases ?? {};
+      aliasStore.data[q] = [...new Set([...(a.ja ?? []), ...(a.en ?? [])].map((x) => x.value))].slice(0, 20);
+    }
+    aliasStore.save();
+    await sleep(WIKI_GAP_MS);
+  }
+  const aliases: Record<string, string[]> = {};
+  for (const q of qids) if (aliasStore.data[q]?.length) aliases[q] = aliasStore.data[q]!;
+
   // 4. 事実に出てくる項目の日英の名前
   // 英語版 Wikipedia に記事があるかも一緒に取る（記事がない項目の英語名は質が低いことがあるので、英語の文には使わない）
   const refQids = new Set<string>();
@@ -364,7 +382,7 @@ async function fetchArea(areaId: AreaId) {
   const counts: Record<string, number> = {};
   for (const q of qids) counts[q] = siteCounts.data[q] ?? 0;
   const bundleFile = join(CACHE, `bundle_${areaId}.json`);
-  writeFileSync(bundleFile, JSON.stringify({ area: areaId, osm, entities, siteCounts: counts, labels: labelsOut, revisions, starts }));
+  writeFileSync(bundleFile, JSON.stringify({ area: areaId, osm, entities, siteCounts: counts, labels: labelsOut, revisions, starts, aliases }));
   stats.entities = Object.keys(entities).length;
   stats.seconds = Math.round((Date.now() - t0) / 1000);
   // かかった時間などを残す（全国に広げられるかの判断に使う）。キャッシュから読んだ分は時間に入らない

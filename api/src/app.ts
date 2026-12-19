@@ -33,7 +33,8 @@ export function createApp(db: pg.Pool, config: Config) {
     if (!q && !hasPoint) return c.json({ error: "q か lat/lon を指定してください" }, 400);
     const params: unknown[] = [];
     const where: string[] = ["status = 'active'"];
-    if (q) { params.push(`%${q}%`); where.push(`(name_ja ILIKE $${params.length} OR name_en ILIKE $${params.length})`); }
+    // 別名（aliases）でも探す。例：「大阪城」→ 大坂城
+    if (q) { params.push(`%${q}%`); where.push(`(name_ja ILIKE $${params.length} OR name_en ILIKE $${params.length} OR aliases ILIKE $${params.length})`); }
     let dist = "NULL::float";
     if (hasPoint) {
       params.push(lon, lat);

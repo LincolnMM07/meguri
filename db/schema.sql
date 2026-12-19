@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS places (
 CREATE INDEX IF NOT EXISTS places_geom_idx ON places USING GIST (geom);
 CREATE INDEX IF NOT EXISTS places_name_ja_trgm ON places USING GIN (name_ja gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS places_name_en_trgm ON places USING GIN (name_en gin_trgm_ops);
+-- 別名（Wikidata の aliases と日本語版 Wikipedia の記事名。「|」でつなぐ）。検索だけに使う。例：大坂城 → 大阪城
+ALTER TABLE places ADD COLUMN IF NOT EXISTS aliases TEXT;
+CREATE INDEX IF NOT EXISTS places_aliases_trgm ON places USING GIN (aliases gin_trgm_ops);
 
 -- 事実：1件ずつ、出典と一緒に
 CREATE TABLE IF NOT EXISTS facts (
