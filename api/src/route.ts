@@ -165,8 +165,9 @@ function texts(variant: Variant, stops: Stop[], totalMin: number, chronological:
   const h = Math.floor(totalMin / 60), m = totalMin % 60;
   const dJa = h ? `約${h}時間${m ? `${m}分` : ""}` : `約${m}分`;
   const dEn = h ? `about ${h}h${m ? ` ${m}min` : ""}` : `about ${m} min`;
-  const ja = [`${stops.length}か所・${dJa}。${first.name_ja}から${last.name_ja}へ歩きます。`];
-  const en = [`${stops.length} stops, ${dEn}. Walk from ${first.name_en ?? first.name_ja} to ${last.name_en ?? last.name_ja}.`];
+  const one = stops.length === 1;
+  const ja = [one ? `1か所・${dJa}。${first.name_ja}をたずねます。` : `${stops.length}か所・${dJa}。${first.name_ja}から${last.name_ja}へ歩きます。`];
+  const en = [one ? `1 stop, ${dEn}. Visit ${first.name_en ?? first.name_ja}.` : `${stops.length} stops, ${dEn}. Walk from ${first.name_en ?? first.name_ja} to ${last.name_en ?? last.name_ja}.`];
   if (variant === "hidden") { ja.push("人の少ないスポットを中心に選びました。"); en.push("Focuses on quieter, lesser-known places."); }
   if (variant === "relaxed") { ja.push(`1か所に長めに滞在します。${withBreak ? "途中で30分の休憩を入れています。" : ""}`); en.push(`Longer stays at each stop.${withBreak ? " Includes a 30-minute break." : ""}`); }
   if (chronological) { ja.push("建てられた時代の古い順にめぐります。"); en.push("Visits the places in the order they were founded."); }
