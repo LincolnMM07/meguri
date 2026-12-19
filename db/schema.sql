@@ -32,6 +32,9 @@ CREATE INDEX IF NOT EXISTS places_name_ja_trgm ON places USING GIN (name_ja gin_
 CREATE INDEX IF NOT EXISTS places_name_en_trgm ON places USING GIN (name_en gin_trgm_ops);
 -- 別名（Wikidata の aliases と日本語版 Wikipedia の記事名。「|」でつなぐ）。検索だけに使う。例：大坂城 → 大阪城
 ALTER TABLE places ADD COLUMN IF NOT EXISTS aliases TEXT;
+-- どの都道府県の名所か（取り込んだ地域。検索の候補で、同じ名前の名所を見分けるため）
+ALTER TABLE places ADD COLUMN IF NOT EXISTS pref_ja TEXT;
+ALTER TABLE places ADD COLUMN IF NOT EXISTS pref_en TEXT;
 CREATE INDEX IF NOT EXISTS places_aliases_trgm ON places USING GIN (aliases gin_trgm_ops);
 
 -- 事実：1件ずつ、出典と一緒に

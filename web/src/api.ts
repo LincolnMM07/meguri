@@ -75,7 +75,7 @@ export const loadOverview = (v: string) => fetch(`/data/overview.json?v=${v}`).t
   }));
 export const loadCell = (key: string, v: string) => fetch(`/data/cells/${key}.json?v=${v}`).then(json<GeoJSON.FeatureCollection<GeoJSON.Point, SpotProps>>);
 export const search = (q: string) =>
-  fetch(`/api/search?${new URLSearchParams({ q })}`).then(json<{ results: Array<{ id: string; name_ja: string; name_en: string | null; kind: string; lat: number; lon: number }> }>);
+  fetch(`/api/search?${new URLSearchParams({ q })}`).then(json<{ results: Array<{ id: string; name_ja: string; name_en: string | null; kind: string; pref_ja: string | null; pref_en: string | null; lat: number; lon: number }> }>);
 export const geocode = (q: string) =>
   fetch(`/api/geocode?${new URLSearchParams({ q })}`).then(json<{ results: Array<{ name: string; detail: string; lat: number; lon: number }>; error?: string }>);
 export const planRoutes = (body: { lat: number; lon: number; minutes: number; pace: string; theme: string; work?: string; avoidCrowds: boolean; startPlaceId?: string | null; startAt?: "spot"; firstPlaceId?: string | null }) =>

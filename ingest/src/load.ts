@@ -191,9 +191,12 @@ async function main() {
   const seen = new Set<string>();
   const places: PlaceRow[] = [];
   let skipped = 0;
-  for (const { b } of bundles) {
+  const prefOf = new Map<string, { ja: string; en: string }>();
+  for (const { area, b } of bundles) {
     const r = buildPlaces(b, seen);
     places.push(...r.places); skipped += r.skipped;
+    const a = AREAS[area as keyof typeof AREAS];
+    for (const p of r.places) prefOf.set(p.id, { ja: a.name_ja, en: a.name_en.replace(/ Prefecture$/, "") });
   }
   console.log(`入れるスポット ${places.length} 件（日本語の記事がない・場所でないので除いたもの ${skipped} 件）`);
 
@@ -211,6 +214,8 @@ async function main() {
     for (const row of r.rows) srcId.set(row.url, row.id);
   }
   // スポット（まとめて）
+  await db.query(`ALTER TABLE places ADD COLUMN IF NOT EXISTS pref_ja TEXT`);
+  await db.query(`ALTER TABLE places ADD COLUMN IF NOT EXISTS pref_en TEXT`);
   for (const part of chunks(places, 1000)) {
     await db.query(
       `INSERT INTO places (id, name_ja, name_en, kind, popularity, osm_ref, jawiki, enwiki, geom, aliases, updated_at)
@@ -224,6 +229,10 @@ async function main() {
       [part.map((p) => p.id), part.map((p) => p.name_ja), part.map((p) => p.name_en), part.map((p) => p.kind),
         part.map((p) => p.popularity), part.map((p) => p.osm_ref), part.map((p) => p.jawiki), part.map((p) => p.enwiki),
         part.map((p) => p.lon), part.map((p) => p.lat), part.map((p) => p.aliases)],
+    );
+    await db.query(
+      `UPDATE places p SET pref_ja=t.ja, pref_en=t.en FROM unnest($1::text[], $2::text[], $3::text[]) AS t(id, ja, en) WHERE p.id=t.id`,
+      [part.map((p) => p.id), part.map((p) => prefOf.get(p.id)?.ja ?? null), part.map((p) => prefOf.get(p.id)?.en ?? null)],
     );
   }
   // 今回の仕入れに入っていないスポットは、地図から外す（スタンプの記録は残すので、消さずに status を変える）

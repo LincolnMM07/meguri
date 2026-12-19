@@ -154,7 +154,7 @@ export function createApp(db: pg.Pool, config: Config) {
       if (!q) { params.push(radius); where.push(`ST_DWithin(geom, ${pt}, $${params.length})`); }
     }
     const { rows } = await db.query(
-      `SELECT id, name_ja, name_en, kind, ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lon,
+      `SELECT id, name_ja, name_en, kind, pref_ja, pref_en, ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lon,
               round(${dist})::int AS distance_m
        FROM places WHERE ${where.join(" AND ")}
        ORDER BY ${hasPoint ? "distance_m" : "popularity DESC"} LIMIT 30`,

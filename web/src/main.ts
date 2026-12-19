@@ -337,10 +337,16 @@ const metersTo = (a: { lat: number; lon: number }, b: { lat: number; lon: number
   const p = Math.PI / 180;
   return 6371000 * 2 * Math.asin(Math.sqrt(Math.sin((b.lat - a.lat) * p / 2) ** 2 + Math.cos(a.lat * p) * Math.cos(b.lat * p) * Math.sin((b.lon - a.lon) * p / 2) ** 2));
 };
+/** 名所の画面を閉じて、はじめの画面に戻る */
+function closeSpot() {
+  state.selected = null; state.selectedUser = null; state.registering = false;
+  renderSpot();
+}
 function renderUserSpot(el: HTMLElement, u: api.UserSpot) {
   const wd = u.source === "wikidata";
   const near = state.me ? metersTo(state.me, u) <= 100 : false;
   el.innerHTML = `
+    <button class="close-btn" id="spot-close" type="button" aria-label="${esc(t("close"))}">✕ ${esc(t("close"))}</button>
     <div class="spot-head">
       <span class="kind" style="background:${wd ? "#7b4fd6" : "#e0457b"}">★ ${esc(t(wd ? "wd_label" : "us_label"))}</span>
       <h2>${esc(u.name)}</h2>
@@ -373,6 +379,7 @@ function renderUserSpot(el: HTMLElement, u: api.UserSpot) {
     } catch { toast(t("error")); }
   };
   document.querySelector("#us-yes")?.addEventListener("click", () => vote("here"));
+  $("#spot-close").addEventListener("click", closeSpot);
   document.querySelector("#us-no")?.addEventListener("click", () => vote("not"));
   el.querySelectorAll<HTMLButtonElement>("[data-reason]").forEach((b) => b.addEventListener("click", async () => {
     try {
@@ -467,9 +474,14 @@ function renderSpot() {
   if (u) { renderUserSpot(el, u); return; }
   const s = state.selected ? state.spots.get(state.selected) : null;
   if (!s) {
-    el.innerHTML = `<p class="muted">${esc(t("pickSpot"))}</p>
-      <button class="btn ghost wide" id="us-add" type="button">★ ${esc(t("us_add"))}</button>${devLocButton()}`;
+    el.innerHTML = `<h3 class="home-title">${esc(t("home_title"))}</h3>
+      <p class="home-map">🗺 ${esc(t("home_map"))}</p>
+      <button class="btn primary wide" id="home-route" type="button">🚶 ${esc(t("home_route"))}</button>
+      <button class="btn ghost wide" id="us-add" type="button">★ ${esc(t("us_add"))}</button>
+      <button class="btn ghost wide" id="home-stamps" type="button">🔴 ${esc(t("home_stamps"))}</button>${devLocButton()}`;
     $("#us-add").addEventListener("click", () => { state.registering = true; state.selectedUser = null; renderSpot(); });
+    $("#home-route").addEventListener("click", () => showTab("route"));
+    $("#home-stamps").addEventListener("click", () => showTab("stamps"));
     bindDevLoc(); return;
   }
   const lang = getLang();
@@ -481,6 +493,7 @@ function renderSpot() {
   const wiki = lang === "en" && s.enwiki ? s.enwiki : s.jawiki;
   const wpText = isHidden ? null : lang === "en" ? (s.enwiki ? s.wp_en : null) : s.wp_ja;
   el.innerHTML = `
+    <button class="close-btn" id="spot-close" type="button" aria-label="${esc(t("close"))}">✕ ${esc(t("close"))}</button>
     <div class="spot-head">
       <span class="kind" style="background:${KIND_COLOR[s.kind] ?? "#546e7a"}">${esc(t(`kind_${s.kind}` as Key))}</span>
       <h2>${esc(nameOf(s))}</h2>
@@ -508,6 +521,7 @@ function renderSpot() {
     <p class="sources">${esc(t("sources"))}：<a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a> ・ <a href="${esc(s.wikidata)}" target="_blank" rel="noopener">Wikidata</a></p>
     ${devLocButton()}`;
   $("#btn-checkin").addEventListener("click", () => doCheckin(s.id));
+  $("#spot-close").addEventListener("click", closeSpot);
   $("#btn-start-here").addEventListener("click", () => {
     // このスポットを出発地点にして、すぐにルートを作る
     setStart("spot", s.lat, s.lon, { ja: s.name_ja, en: s.name_en ?? s.name_ja }, false, s.id);
@@ -695,6 +709,7 @@ function renderRoute() {
     ${state.routeNotice ? `<p class="notice">${esc(state.routeNotice[lang])}</p>` : ""}
     ${state.suggest.length ? `<div class="suggest">${state.suggestTitle ? `<p class="muted small">${esc(state.suggestTitle[lang])}</p>` : ""}${state.suggest.map((x, i) => `<button class="geo-hit sug" type="button" data-i="${i}"><b>📍 ${esc(lang === "en" ? x.name_en ?? x.name_ja : x.name_ja)}</b><small>${esc(x.km != null ? `${t("suggestFrom")} ${x.km}km` : t("suggestHere"))}</small></button>`).join("")}</div>` : ""}
     ${done ? `
+      <button class="btn ghost wide" id="route-reset" type="button">↺ ${esc(t("resetRoute"))}</button>
       <div class="route-tabs" id="route-result">${state.routes.map((x, i) => `<button class="route-tab ${i === state.activeRoute ? "active" : ""}" data-i="${i}" style="--c:${ROUTE_COLOR[x.variant]}" type="button">${esc(x.title[lang])}<small>${x.stops.length}${lang === "en" ? " stops" : "か所"}・${fmtMin(x.totalMin)}</small></button>`).join("")}</div>
       ${r ? `<div class="route-detail">
         <p class="text">${esc(r.story[lang])}</p>
@@ -797,6 +812,14 @@ function renderRoute() {
     state.firstId = first.id;
     renderRoute();
     doPlan($("#route-form") as HTMLFormElement);
+  });
+  // 最初からやり直す：ルート・条件・案内を消して、はじめの形に戻す
+  document.querySelector("#route-reset")?.addEventListener("click", () => {
+    state.routes = []; state.activeRoute = 0; state.routeNotice = null; state.routeEstimate = null;
+    state.suggest = []; state.suggestTitle = null; state.area = "map"; state.firstId = null;
+    Object.assign(form, { theme: "", work: "", minutes: 180, pace: "normal", avoidCrowds: false });
+    drawRoute(); renderRoute();
+    el.scrollTop = 0;
   });
   el.querySelectorAll<HTMLButtonElement>(".route-tab").forEach((b) => b.addEventListener("click", () => { state.activeRoute = Number(b.dataset.i); drawRoute(); renderRoute(); }));
   el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => {
@@ -992,7 +1015,7 @@ searchInput.addEventListener("input", () => {
   searchTimer = window.setTimeout(async () => {
     try {
       const { results: rs } = await api.search(q);
-      results.innerHTML = rs.length ? rs.slice(0, 8).map((r) => `<button type="button" data-id="${r.id}"><span class="dot" style="background:${KIND_COLOR[r.kind] ?? "#546e7a"}"></span>${esc(nameOf(r))}</button>`).join("") : `<div class="muted pad">—</div>`;
+      results.innerHTML = rs.length ? rs.slice(0, 8).map((r) => `<button type="button" data-id="${r.id}"><span class="dot" style="background:${KIND_COLOR[r.kind] ?? "#546e7a"}"></span>${esc(nameOf(r))}${(getLang() === "en" ? r.pref_en : r.pref_ja) ? `<small class="pref">${esc((getLang() === "en" ? r.pref_en : r.pref_ja) ?? "")}</small>` : ""}</button>`).join("") : `<div class="muted pad">—</div>`;
       results.hidden = false;
       results.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.addEventListener("click", () => {
         results.hidden = true; searchInput.value = "";
