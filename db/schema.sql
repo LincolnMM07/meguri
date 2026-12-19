@@ -122,3 +122,7 @@ CREATE TABLE IF NOT EXISTS user_spot_reports (
 ALTER TABLE user_spots        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_spot_votes   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_spot_reports ENABLE ROW LEVEL SECURITY;
+-- 出典が Wikidata の作品の舞台も、同じ表に入れる（source='wikidata'）。ユーザーの登録は source='user'
+ALTER TABLE user_spots ADD COLUMN IF NOT EXISTS source    TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE user_spots ADD COLUMN IF NOT EXISTS place_qid TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS user_spots_wd ON user_spots (work_key, place_qid) WHERE source = 'wikidata';

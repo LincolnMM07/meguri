@@ -374,7 +374,7 @@ export function createApp(db: pg.Pool, config: Config) {
     if (b.length !== 4 || !b.every(Number.isFinite) || b[2] - b[0] > 2 || b[3] - b[1] > 2) return c.json({ spots: [] });
     const deviceId = String(c.req.query("deviceId") ?? "");
     const { rows } = await db.query(
-      `SELECT s.id, s.work_key, s.work_name, s.name, s.episode, ST_Y(s.geom::geometry) AS lat, ST_X(s.geom::geometry) AS lon, s.created_at,
+      `SELECT s.id, s.work_key, s.work_name, s.name, s.episode, s.source, s.place_qid, ST_Y(s.geom::geometry) AS lat, ST_X(s.geom::geometry) AS lon, s.created_at,
               (s.device_id = $5) AS mine,
               (SELECT count(*) FROM user_spot_votes v WHERE v.spot_id=s.id AND v.vote='here')::int AS here,
               (SELECT vote FROM user_spot_votes v WHERE v.spot_id=s.id AND v.device_id=$5) AS my_vote

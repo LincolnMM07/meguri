@@ -162,6 +162,8 @@ const dict = {
   addNearby: { ja: "近くの名所も一緒にめぐる", en: "Add nearby sights too" },
   walkReal: { ja: "道順と歩く時間は、OpenStreetMap の道から計算しました（道順：OSRM／FOSSGIS）。工事や通行止めは反映されません。", en: "Walking paths and times are computed on OpenStreetMap roads (routing: OSRM / FOSSGIS). Closures are not reflected." },
   fixMap: { ja: "地図の間違いを知らせる", en: "Report a map error" },
+  wd_label: { ja: "作品の舞台（Wikidata の記録）", en: "Work setting (from Wikidata)" },
+  wd_note: { ja: "Wikidata に、この作品の舞台として記録されている場所です。場面の細かい場所までは分かりません。", en: "Recorded in Wikidata as a setting of this work. The exact scene location is not known." },
   us_label: { ja: "訪れた人が登録した聖地（未確認）", en: "Fan-registered spot (unverified)" },
   us_here: { ja: "人が現地で「ここだった」", en: "visitor(s) said \"it's here\"" },
   us_note: { ja: "めぐりのユーザーが現地で登録した場所です。公式の情報ではなく、確かめた人もいません。行く前に、作品の公式の情報も見てください。", en: "Registered on site by a Meguri user. Not official and not verified." },

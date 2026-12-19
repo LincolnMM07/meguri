@@ -97,7 +97,7 @@ export const report = (body: { placeId: string; lang: string; reason: string }) 
 export const hidden = () => fetch("/api/hidden").then(json<{ hidden: Array<{ place_id: string; lang: string }> }>);
 
 // ---- ユーザーが登録した聖地 ----
-export type UserSpot = { id: number; work_key: string; work_name: string; name: string; episode: string | null; lat: number; lon: number; created_at: string; mine: boolean; here: number; my_vote: "here" | "not" | null };
+export type UserSpot = { id: number; source: "user" | "wikidata"; place_qid: string | null; work_key: string; work_name: string; name: string; episode: string | null; lat: number; lon: number; created_at: string; mine: boolean; here: number; my_vote: "here" | "not" | null };
 export type SeichiWork = { k: string; ja: string; y: string; a?: string[] };
 export const seichiWorks = () => fetch("/api/seichi-works").then(json<{ works: SeichiWork[] }>);
 export const userSpots = (bbox: number[], deviceId: string) =>

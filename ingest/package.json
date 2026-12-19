@@ -6,6 +6,7 @@
     "fetch": "tsx src/fetch.ts",
     "load": "tsx src/load.ts",
     "schema": "tsx src/apply-schema.ts",
+    "seed-seichi": "tsx src/seed-seichi-wd.ts",
     "works": "tsx src/works.ts",
     "enrich": "tsx src/enrich.ts",
     "typecheck": "tsc -p .",

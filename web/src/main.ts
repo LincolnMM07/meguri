@@ -145,7 +145,7 @@ map.on("load", async () => {
   // ユーザーが登録した聖地（名所とは見た目を変える：ピンクの丸に星）
   map.addSource("user-spots", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   map.addLayer({ id: "user-spots", type: "circle", source: "user-spots",
-    paint: { "circle-color": "#e0457b", "circle-radius": 9, "circle-stroke-color": "#fff", "circle-stroke-width": 2, "circle-opacity": 0.85 } });
+    paint: { "circle-color": ["case", ["==", ["get", "wd"], 1], "#7b4fd6", "#e0457b"], "circle-radius": 9, "circle-stroke-color": "#fff", "circle-stroke-width": 2, "circle-opacity": 0.85 } });
   map.addLayer({ id: "user-spots-star", type: "symbol", source: "user-spots",
     layout: { "text-field": "★", "text-size": 11, "text-allow-overlap": true }, paint: { "text-color": "#fff" } });
   refreshUserSpots();
@@ -321,7 +321,7 @@ async function refreshUserSpots() {
     const { spots } = await api.userSpots([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], api.deviceId());
     if (seq !== userSeq) return;
     state.userSpots = new Map(spots.map((x) => [x.id, x]));
-    src.setData({ type: "FeatureCollection", features: spots.map((x) => ({ type: "Feature" as const, properties: { id: x.id }, geometry: { type: "Point" as const, coordinates: [x.lon, x.lat] } })) });
+    src.setData({ type: "FeatureCollection", features: spots.map((x) => ({ type: "Feature" as const, properties: { id: x.id, wd: x.source === "wikidata" ? 1 : 0 }, geometry: { type: "Point" as const, coordinates: [x.lon, x.lat] } })) });
   } catch { /* 出せなくても、ほかの地図は使える */ }
 }
 function selectUserSpot(id: number) {
@@ -338,14 +338,17 @@ const metersTo = (a: { lat: number; lon: number }, b: { lat: number; lon: number
   return 6371000 * 2 * Math.asin(Math.sqrt(Math.sin((b.lat - a.lat) * p / 2) ** 2 + Math.cos(a.lat * p) * Math.cos(b.lat * p) * Math.sin((b.lon - a.lon) * p / 2) ** 2));
 };
 function renderUserSpot(el: HTMLElement, u: api.UserSpot) {
+  const wd = u.source === "wikidata";
   const near = state.me ? metersTo(state.me, u) <= 100 : false;
   el.innerHTML = `
     <div class="spot-head">
-      <span class="kind" style="background:#e0457b">★ ${esc(t("us_label"))}</span>
+      <span class="kind" style="background:${wd ? "#7b4fd6" : "#e0457b"}">★ ${esc(t(wd ? "wd_label" : "us_label"))}</span>
       <h2>${esc(u.name)}</h2>
       <div class="muted">${esc(u.work_name)}${u.episode ? `・${esc(u.episode)}` : ""}</div>
     </div>
-    <p class="notice">${esc(t("us_note"))}</p>
+    ${wd ? `<p class="text">${esc(t("wd_note"))}</p>
+      <p class="sources">${esc(t("sources"))}：<a href="https://www.wikidata.org/wiki/${esc(u.work_key)}" target="_blank" rel="noopener">Wikidata（${esc(u.work_name)}）</a>${u.place_qid ? ` ・ <a href="https://www.wikidata.org/wiki/${esc(u.place_qid)}" target="_blank" rel="noopener">Wikidata（${esc(u.name)}）</a>` : ""}</p>`
+      : `<p class="notice">${esc(t("us_note"))}</p>`}
     ${u.here ? `<p><b>${u.here}</b> ${esc(t("us_here"))}</p>` : ""}
     ${u.mine ? `<p class="muted">${esc(t("us_mine"))}</p>`
       : u.my_vote ? `<p class="muted">${esc(t("us_voted"))}</p>`
