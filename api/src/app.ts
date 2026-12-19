@@ -9,7 +9,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type pg from "pg";
 import { coveredNames } from "../../ingest/src/area.js";
-import { isTagTheme, isWorkTag, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace } from "./route.js";
+import { WORK_TYPES, isTagTheme, isWorkTag, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace } from "./route.js";
 
 export type Config = { checkinRadiusM: number };
 
@@ -88,9 +88,11 @@ export function createApp(db: pg.Pool, config: Config) {
               ARRAY(SELECT value FROM facts f WHERE f.place_id=p.id AND f.prop='heritage' AND f.status='active') AS heritage_q,
               ARRAY(SELECT coalesce(label_ja,'') FROM facts f WHERE f.place_id=p.id AND f.prop='part_of' AND f.status='active') AS part_of,
               ARRAY(SELECT coalesce(label_ja,'') FROM facts f WHERE f.place_id=p.id AND f.prop='deity' AND f.status='active') AS deity,
+              ARRAY(SELECT coalesce(label_ja,'') FROM facts f WHERE f.place_id=p.id AND f.prop='type' AND f.status='active') AS types,
               ARRAY(SELECT substr(prop,6) || ':' || value FROM facts f WHERE f.place_id=p.id AND f.prop LIKE 'work\\_%' AND f.status='active') AS works
        FROM places p
-       WHERE p.status='active' AND ST_DWithin(p.geom, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography, $3)`,
+       -- 道の駅は車で寄る場所なので、歩くルートには入れない（地図・検索・スタンプでは出る）
+       WHERE p.status='active' AND p.kind <> 'roadside' AND ST_DWithin(p.geom, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography, $3)`,
       [lon, lat, reachM],
     );
     // スポットから出発するときは、そのスポットを立ち寄り先に入れない（出発地点として、もういるので）
@@ -102,7 +104,7 @@ export function createApp(db: pg.Pool, config: Config) {
         id: r.id, name_ja: r.name_ja, name_en: r.name_en, kind: r.kind as Kind, popularity: r.popularity,
         lat: r.lat, lon: r.lon, founded, heritage: r.heritage,
         tags: tagsOf({
-          founded, heritage: r.heritage_q, partOf: r.part_of, deity: r.deity,
+          founded, heritage: r.heritage_q, partOf: r.part_of, deity: r.deity, kind: r.kind, types: r.types,
           works: (r.works as string[]).map((s) => { const [type, key] = s.split(":"); return { type, key }; }),
         }),
       };
@@ -131,10 +133,10 @@ export function createApp(db: pg.Pool, config: Config) {
       routes,
       notice: routes.length === 0 && (theme.kinds || tag)
         ? { ja: "出発地点から歩ける範囲に、このテーマに合うスポットが足りませんでした。出発地点か時間を変えてみてください。", en: "Not enough places for this theme within walking range. Try another start point or more time." }
-        : tag && isTagTheme(tag) && tag !== "anime" && tag !== "game"
+        : tag && isTagTheme(tag) && !WORK_TYPES.includes(tag)
           ? { ja: `「${TAG_THEMES[tag].ja}」は、Wikidata の事実（出典つき）から選んでいます。くわしくは各スポットの「事実」を見てください。`, en: `"${TAG_THEMES[tag].en}" is chosen from sourced Wikidata facts. See "Facts" on each place.` }
           : tag
-            ? { ja: "作品とのつながりは、作品やスポットの公式ページに載っているものだけを使っています。各スポットの「事実」から出典を開けます。", en: "Links to works come only from official pages of the work or the place. Open the source from \"Facts\" on each place." }
+            ? { ja: "作品とのつながりは、作品・スポット・自治体などの公式ページに載っているものだけを使っています。各スポットの「事実」から出典を開けます。", en: "Links to works come only from official pages (the work, the place, or the local government). Open the source from \"Facts\" on each place." }
             : null,
       estimate: { ja: "歩く時間は直線距離から出した目安です", en: "Walking times are estimates based on straight-line distance" },
     });

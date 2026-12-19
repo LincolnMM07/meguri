@@ -6,6 +6,14 @@ test("事実からテーマを決める（時代・国宝・霊場・阿弥陀�
   assert.deepEqual(tagsOf({ founded: 798, heritage: ["Q1139795"], partOf: ["西国三十三箇所"], deity: ["千手観音"] }), ["era_heian", "kokuho", "reijo"]);
   assert.deepEqual(tagsOf({ founded: 1606, heritage: ["Q11579194"], partOf: ["京都五山"], deity: ["阿弥陀如来"] }), ["era_edo", "amida"]);
   assert.deepEqual(tagsOf({ founded: null, heritage: [], partOf: [], deity: [] }), []);
+  // 世界遺産（暫定リストは入れない）・100名城・雨の日
+  assert.deepEqual(tagsOf({ founded: null, heritage: ["Q43113623"], partOf: ["日本100名城"], deity: [] }), ["sekai_isan", "meijo100"]);
+  assert.deepEqual(tagsOf({ founded: null, heritage: ["Q1459900"], partOf: ["続日本100名城"], deity: [] }), ["meijo100_zoku"]);
+  assert.deepEqual(tagsOf({ founded: null, heritage: [], partOf: [], deity: [], kind: "museum", types: ["美術館"] }), ["indoor"]);
+  assert.deepEqual(tagsOf({ founded: null, heritage: [], partOf: [], deity: [], kind: "museum", types: ["野外博物館"] }), []);
+  assert.deepEqual(tagsOf({ founded: null, heritage: [], partOf: [], deity: [], kind: "museum", types: ["博物館", "動物園"] }), []);
+  assert.deepEqual(tagsOf({ founded: null, heritage: [], partOf: [], deity: [], kind: "museum", types: [] }), []);
+  assert.deepEqual(tagsOf({ founded: null, heritage: [], partOf: [], deity: [], kind: "temple", types: ["博物館"] }), []);
   assert.deepEqual(
     tagsOf({ founded: null, heritage: [], partOf: [], deity: [], works: [{ type: "anime", key: "a" }, { type: "anime", key: "b" }, { type: "game", key: "g" }] }),
     ["anime", "work:a", "work:b", "game", "work:g"]);

@@ -4,10 +4,10 @@
  * 値が2つ以上ある年は、記録として並べるだけにする（「諸説あり」とは書かない。最初の年と建て直した年のこともあるため）。値のない項目は文にしない。
  */
 export type Fact = { id: number; prop: string; value: string; label_ja?: string | null; label_en?: string | null };
-export type Kind = "shrine" | "temple" | "castle" | "garden" | "museum" | "spot";
+export type Kind = "shrine" | "temple" | "castle" | "garden" | "museum" | "onsen" | "roadside" | "spot";
 
-const KIND_JA: Record<Kind, string> = { shrine: "神社", temple: "寺院", castle: "城", garden: "庭園", museum: "博物館・美術館", spot: "名所" };
-const KIND_EN: Record<Kind, string> = { shrine: "Shinto shrine", temple: "Buddhist temple", castle: "castle", garden: "garden", museum: "museum", spot: "landmark" };
+const KIND_JA: Record<Kind, string> = { shrine: "神社", temple: "寺院", castle: "城", garden: "庭園", museum: "博物館・美術館", onsen: "温泉", roadside: "道の駅", spot: "名所" };
+const KIND_EN: Record<Kind, string> = { shrine: "Shinto shrine", temple: "Buddhist temple", castle: "castle", garden: "garden", museum: "museum", onsen: "hot spring", roadside: "roadside station", spot: "landmark" };
 
 const byProp = (facts: Fact[], prop: string) => facts.filter((f) => f.prop === prop);
 const jaList = (xs: string[]) => xs.join("・");
@@ -93,6 +93,9 @@ export function detectKind(typeLabelsJa: string[], osmTags: Record<string, strin
   const religion = osmTags.religion;
   // グスク：沖縄の城（首里城など）。「城」の字を含まない
   if (/城|グスク/.test(t)) return "castle";
+  // 道の駅・温泉・足湯（Wikidata の種類の名前で決める。地図ファイルにはほとんど Wikidata の印がないので、Wikidata の一覧から足している）
+  if (/道の駅/.test(t)) return "roadside";
+  if (/温泉|足湯/.test(t) && !/寺|神社/.test(t)) return "onsen";
   if (/寺|院|仏教/.test(t) || religion === "buddhist") return "temple";
   if (/神社|神宮|大社|稲荷|八幡|天満宮/.test(t) || religion === "shinto") return "shrine";
   if (/庭園|公園/.test(t) || osmTags.leisure === "garden") return "garden";

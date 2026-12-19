@@ -227,7 +227,10 @@ async function fetchArea(areaId: AreaId) {
   let fetchedTiles = 0;
   if (PBF) {
     // 地図ファイルから取り出したもの（日本全体）から、県の中だけを残す
+    // ファイルが見つからないまま進むと、名所が0件の束ねで上書きしてしまうので、ここで止める
+    if (!existsSync(PBF)) throw new Error(`地図ファイルから取り出したものが見つかりません：${PBF}（ingest フォルダからの場所で書いてください）`);
     pbfCache ??= readJson(PBF, { source: "", elements: [] as OsmElement[] });
+    if (pbfCache.elements.length === 0) throw new Error(`地図ファイルから取り出したものが空です：${PBF}`);
     console.log(`1. 地図ファイル（${pbfCache.source}）から ${area.name_ja} の寺社・名所を取り出す`);
     for (const e of pbfCache.elements) if (inside(e)) elements.set(`${e.type}/${e.id}`, e);
     stats.osmSource = 1;
@@ -260,6 +263,33 @@ async function fetchArea(areaId: AreaId) {
         if (inside(e) && !elements.has(`${e.type}/${e.id}`)) elements.set(`${e.type}/${e.id}`, e);
       }
     }
+  }
+  // 1b. 地図ファイルに Wikidata の印がない名所（100名城の一部など）を、Wikidata の座標で足す（data/extra_places.json）
+  const extra = readJson<{ places: Array<{ wikidata: string; name: string; list: string }> }>(join(import.meta.dirname, "../data/extra_places.json"), { places: [] });
+  const have = new Set([...elements.values()].map((e) => e.tags.wikidata));
+  const extraTodo = extra.places.filter((p) => !have.has(p.wikidata));
+  if (extraTodo.length) {
+    const coords = store<{ lat: number; lon: number } | null>("wd_extra_coords.json");
+    for (const part of chunks(coords.missing(extraTodo.map((p) => p.wikidata)), 50)) {
+      const data = (await http(`https://www.wikidata.org/w/api.php?${new URLSearchParams({
+        action: "wbgetentities", ids: part.join("|"), props: "claims", format: "json",
+      })}`)) as { entities: Record<string, Entity> };
+      for (const q of part) {
+        const c = data.entities[q]?.claims?.P625?.find((x) => x.rank !== "deprecated")?.mainsnak.datavalue?.value as { latitude: number; longitude: number } | undefined;
+        coords.data[q] = c ? { lat: c.latitude, lon: c.longitude } : null;
+      }
+      coords.save();
+      await sleep(WIKI_GAP_MS);
+    }
+    let added = 0;
+    for (const p of extraTodo) {
+      const c = coords.data[p.wikidata];
+      if (!c) continue;
+      const el: OsmElement = { type: "wikidata", id: Number(p.wikidata.slice(1)), lat: c.lat, lon: c.lon, tags: { wikidata: p.wikidata, name: p.name, "meguri:list": p.list } };
+      if (inside(el)) { elements.set(`wikidata/${el.id}`, el); added++; }
+    }
+    if (added) console.log(`   地図ファイルにない名所を Wikidata の座標で ${added} 件足した`);
+    stats.extraPlaces = added;
   }
   const osm = [...elements.values()];
   const qids = [...new Set(osm.map((e) => e.tags.wikidata).filter((q) => /^Q\d+$/.test(q ?? "")))].sort();

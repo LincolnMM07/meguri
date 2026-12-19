@@ -107,7 +107,8 @@ function buildPlaces(b: Bundle, seen: Set<string>) {
     // 寺社の土地・文化財の印・橋だけで見つかったもの（追加の種類）のうち、ほかの名所の一部（本殿・唐門など）は入れない。
     // 本体の名所があれば十分で、「本殿」のような名前だけの名所が並ぶと分かりにくいため。
     // 寺社・史跡などの印があるもの（塔頭など）は、前から入れているので、この決まりは当てない
-    const baseTagged = ["amenity", "historic", "tourism", "leisure"].some((k) => k in el.tags);
+    // 「meguri:list」は、地図ファイルになく Wikidata の座標で足した名所（data/extra_places.json）
+    const baseTagged = ["amenity", "historic", "tourism", "leisure", "meguri:list"].some((k) => k in el.tags);
     const partOf = (e.claims?.P361 ?? []).map((c) => (c.mainsnak.datavalue?.value as { id?: string })?.id);
     if (!baseTagged && partOf.some((p) => p && p !== qid && allQids.has(p))) { skipped++; continue; }
     // 公園の印だけのものは、Wikidata に文化財の指定（名勝・史跡など）があるときだけ入れる（兼六園は入り、普通の公園は入らない）
@@ -300,7 +301,7 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
 
   // テーマごとの数（画面は、数がそろっているテーマだけを出す）。ルートの API と同じ決め方で数える
   const fr = (await db.query(`SELECT place_id, prop, value, label_ja FROM facts WHERE status='active'
-    AND prop IN ('founded','heritage','part_of','deity') OR (status='active' AND prop LIKE 'work\\_%')`)).rows;
+    AND prop IN ('founded','heritage','part_of','deity','type') OR (status='active' AND prop LIKE 'work\\_%')`)).rows;
   const fby = new Map<string, typeof fr>();
   for (const f of fr) { const l = fby.get(f.place_id) ?? []; l.push(f); fby.set(f.place_id, l); }
   const tagCount: Record<string, number> = {};
@@ -316,7 +317,8 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
       heritage: fs.filter((f) => f.prop === "heritage").map((f) => f.value),
       partOf: fs.filter((f) => f.prop === "part_of").map((f) => f.label_ja ?? ""),
       deity: fs.filter((f) => f.prop === "deity").map((f) => f.label_ja ?? ""),
-      works,
+      works, kind: r.kind,
+      types: fs.filter((f) => f.prop === "type").map((f) => f.label_ja ?? ""),
     });
     for (const t of tags) tagCount[t] = (tagCount[t] ?? 0) + 1;
     for (const f of fs.filter((x) => x.prop.startsWith("work_"))) {

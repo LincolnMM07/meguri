@@ -10,7 +10,7 @@
  * 歩く時間は、今は「直線距離 × 1.3 ÷ 歩く速さ」の目安。WalkTime を差し替えれば、
  * OpenRouteService や pgRouting の本物の歩く時間に替えられる。
  */
-export type Kind = "shrine" | "temple" | "castle" | "garden" | "museum" | "spot";
+export type Kind = "shrine" | "temple" | "castle" | "garden" | "museum" | "onsen" | "roadside" | "spot";
 export type Pace = "slow" | "normal" | "fast";
 export type LatLon = { lat: number; lon: number };
 export type Candidate = LatLon & {
@@ -37,7 +37,7 @@ export type Route = {
 export type WalkTime = (a: LatLon, b: LatLon) => { minutes: number; meters: number };
 
 const SPEED_KMH: Record<Pace, number> = { slow: 3.2, normal: 4.0, fast: 4.8 };
-const STAY_MIN: Record<Kind, number> = { castle: 60, museum: 50, temple: 35, garden: 30, shrine: 25, spot: 15 };
+const STAY_MIN: Record<Kind, number> = { castle: 60, museum: 50, onsen: 60, temple: 35, garden: 30, roadside: 30, shrine: 25, spot: 15 };
 const STAY_FACTOR: Record<Pace, number> = { slow: 1.2, normal: 1.0, fast: 0.8 };
 const DETOUR = 1.3; // 道は直線より遠回りになるので、その分を足す
 
@@ -191,20 +191,33 @@ export const TAG_THEMES = {
   amida: { ja: "阿弥陀如来をまつるお寺", en: "Temples enshrining Amida Buddha" },
   anime: { ja: "アニメ・マンガの舞台", en: "Anime & manga settings" },
   game: { ja: "ゲームとつながる場所", en: "Places linked to video games" },
+  film: { ja: "映画のロケ地", en: "Film locations" },
+  drama: { ja: "テレビドラマのロケ地", en: "TV drama locations" },
+  sekai_isan: { ja: "世界遺産", en: "World Heritage sites" },
+  meijo100: { ja: "日本100名城", en: "Japan's 100 Fine Castles" },
+  meijo100_zoku: { ja: "続日本100名城", en: "Japan's 100 Fine Castles (sequel list)" },
+  indoor: { ja: "雨の日でも楽しめる場所（博物館・美術館）", en: "Rainy-day places (museums)" },
+  onsen: { ja: "温泉・足湯", en: "Hot springs & foot baths" },
 } as const;
+/** 作品の種類（works.json の type） */
+export const WORK_TYPES: string[] = ["anime", "game", "film", "drama"];
 /** 作品ごとのテーマ（例："work:uchoten"）。作品の一覧は倉庫の事実から決まる */
 export const isWorkTag = (s: string) => /^work:[a-z0-9-]{1,40}$/.test(s);
 export type TagTheme = keyof typeof TAG_THEMES;
 export const isTagTheme = (s: string): s is TagTheme => Object.hasOwn(TAG_THEMES, s);
 
 const KOKUHO_QIDS = new Set(["Q1139795", "Q1188622"]); // 国宝、重要文化財
+const SEKAI_ISAN_QIDS = new Set(["Q9259", "Q43113623"]); // 世界遺産、世界遺産の構成資産（暫定リストは入れない）
+/** 屋根の下で見られる施設の種類（Wikidata の「種類」の名前）。外を歩くものは下の OUTDOOR で外す */
+const INDOOR_TYPE = /博物館|美術館|記念館|資料館|科学館|水族館|文学館|ミュージアム|ギャラリー|プラネタリウム/;
+const OUTDOOR_TYPE = /野外|民家園|動物園|植物園|公園|庭園|遺跡|史跡|跡|彫刻の森|村|牧場|パーク/;
 const AMIDA = "阿弥陀如来";
 /** スポットの事実から、当てはまるテーマを決める（AIは使わない） */
-export function tagsOf(f: { founded: number | null; heritage: string[]; partOf: string[]; deity: string[]; works?: Array<{ type: string; key: string }> }): string[] {
+export function tagsOf(f: { founded: number | null; heritage: string[]; partOf: string[]; deity: string[]; works?: Array<{ type: string; key: string }>; kind?: string; types?: string[] }): string[] {
   const tags: string[] = [];
   // 作品の舞台（公式ページで確かめたものだけが倉庫にある）
   for (const w of f.works ?? []) {
-    if ((w.type === "anime" || w.type === "game") && !tags.includes(w.type)) tags.push(w.type);
+    if (WORK_TYPES.includes(w.type) && !tags.includes(w.type)) tags.push(w.type);
     tags.push(`work:${w.key}`);
   }
   if (f.founded != null) {
@@ -213,6 +226,14 @@ export function tagsOf(f: { founded: number | null; heritage: string[]; partOf: 
   if (f.heritage.some((q) => KOKUHO_QIDS.has(q))) tags.push("kokuho");
   if (f.partOf.some((l) => /霊場|札所|三十三|巡拝|順拝|二十五|七福神/.test(l))) tags.push("reijo");
   if (f.deity.includes(AMIDA)) tags.push("amida");
+  if (f.heritage.some((q) => SEKAI_ISAN_QIDS.has(q))) tags.push("sekai_isan");
+  // 名城は「一部である（P361）」の名前で決める。日本城郭協会の一覧を Wikidata がまとめたもの
+  if (f.partOf.includes("日本100名城")) tags.push("meijo100");
+  if (f.partOf.includes("続日本100名城")) tags.push("meijo100_zoku");
+  // 雨の日：種類が博物館・美術館で、しかも事実の「種類」に屋内の施設の名前があり、外を歩くものの名前がないもの
+  const types = f.types ?? [];
+  if (f.kind === "onsen") tags.push("onsen");
+  if (f.kind === "museum" && types.some((t) => INDOOR_TYPE.test(t)) && !types.some((t) => OUTDOOR_TYPE.test(t))) tags.push("indoor");
   return tags;
 }
 

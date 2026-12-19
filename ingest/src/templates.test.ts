@@ -8,5 +8,8 @@ test("グスク（沖縄の城）は城として扱う", () => {
 
 test("名前が違うときは OSM の印を渡さないので、Wikidata の分類だけで決まる（天橋立）", () => {
   assert.equal(detectKind(["砂州"], {}), "spot");
+  assert.equal(detectKind(["道の駅"], {}), "roadside");
+  assert.equal(detectKind(["温泉"], {}), "onsen");
+  assert.equal(detectKind(["寺院", "温泉"], {}), "temple");
   assert.equal(detectKind(["砂州"], { religion: "shinto" }), "shrine");
 });

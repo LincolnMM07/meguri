@@ -5,7 +5,7 @@ import * as api from "./api";
 import { getLang, setLang, t, type Key } from "./i18n";
 
 const KIND_COLOR: Record<string, string> = {
-  shrine: "#c0392b", temple: "#7a5230", castle: "#2c3e50", garden: "#2e7d32", museum: "#6a1b9a", spot: "#546e7a",
+  shrine: "#c0392b", temple: "#7a5230", castle: "#2c3e50", garden: "#2e7d32", museum: "#6a1b9a", onsen: "#d35400", roadside: "#00838f", spot: "#546e7a",
 };
 const ROUTE_COLOR: Record<string, string> = { classic: "#c0392b", hidden: "#1e6f8e", relaxed: "#6b8e23" };
 
@@ -350,6 +350,13 @@ const THEME_GROUPS: Array<{ group: Key | null; items: Array<{ value: string; lab
     { value: "神社", label: "theme_shrine" },
     { value: "お寺", label: "theme_temple" },
     { value: "美術館", label: "theme_museum" },
+    { value: "tag:indoor", label: "theme_indoor" },
+    { value: "tag:onsen", label: "theme_onsen" },
+  ] },
+  { group: "themeGroup_famous", items: [
+    { value: "tag:sekai_isan", label: "theme_sekai_isan" },
+    { value: "tag:meijo100", label: "theme_meijo100" },
+    { value: "tag:meijo100_zoku", label: "theme_meijo100_zoku" },
   ] },
   { group: "themeGroup_history", items: [
     { value: "歴史", label: "theme_history" },
@@ -387,10 +394,10 @@ const MIN_WORK_SPOTS = 3;
 function workThemeOptions(): string {
   // 作品ごと・種類ごとの数は、倉庫全体から数えたもの（meta.json）を使う。見ている範囲だけでは数えない
   const byWork = new Map((state.meta?.works ?? []).map((w) => [w.key, w]));
-  const byType = new Map(["anime", "game"].map((k) => [k, state.meta?.tags[k] ?? 0]));
+  const byType = new Map(["anime", "game", "film", "drama"].map((k) => [k, state.meta?.tags[k] ?? 0]));
   const lang = getLang();
   const groups: string[] = [];
-  for (const type of ["anime", "game"] as const) {
+  for (const type of ["anime", "game", "film", "drama"] as const) {
     const items: string[] = [];
     if ((byType.get(type) ?? 0) >= MIN_WORK_SPOTS) items.push(themeOption({ value: `tag:${type}`, label: `theme_${type}_all` }));
     for (const [key, w] of byWork) {

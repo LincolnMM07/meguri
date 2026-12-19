@@ -24,10 +24,11 @@ export const PLACES_INDEX = join(CACHE, "places_index.json");
 const UA = "MeguriBot/0.1 (https://d3q2pdl2rn8h1g.cloudfront.net; portfolio project; checks that official pages mention a place)";
 const WINDOW = 400;
 
-export type WorkType = "anime" | "game";
+export type WorkType = "anime" | "game" | "film" | "drama";
 export type WorksFile = {
   works: Record<string, { type: WorkType; ja: string; en?: string; aliases?: string[] }>;
-  links: Array<{ work: string; place: string; url: string; site: string; placeAliases?: string[] }>;
+  // onePage：そのページが1つの作品だけのページ（京都市のロケ地のページなど）。このときは「近くに出てくるか」を見ない
+  links: Array<{ work: string; place: string; url: string; site: string; placeAliases?: string[]; onePage?: boolean }>;
 };
 export type Verified = {
   checkedAt: string;
@@ -97,7 +98,7 @@ async function main() {
       else if (siteOf(p.finalUrl) !== siteOf(l.url)) reason = `別のサイトに転送された（${siteOf(p.finalUrl)}）`;
       else if (!workNames.some((n) => p.text.includes(norm(n)))) reason = "作品名が載っていない";
       else if (!placeNames.some((n) => p.text.includes(norm(n)))) reason = "スポット名が載っていない";
-      else if (!nearEachOther(p.text, workNames, placeNames)) reason = `両方載っているが、${WINDOW}文字以内に近くない`;
+      else if (!l.onePage && !nearEachOther(p.text, workNames, placeNames)) reason = `両方載っているが、${WINDOW}文字以内に近くない`;
       else { ok = true; reason = "OK"; }
     }
     out.links.push({ ...l, ok, reason });
