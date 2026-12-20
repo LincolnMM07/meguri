@@ -71,6 +71,8 @@ const state = {
   nearby: [] as api.Nearby[],
   /** スタンプを押した名所（ルートの名所に 🔴 を付ける。着いたときの自動スタンプを2回押さないため） */
   stamped: new Set<string>(),
+  /** 「近くの食事」を押した名所（カフェ・レストランの一覧を、その名所の近くに切りかえる） */
+  foodFocus: null as string | null,
   suggestTitle: null as api.Bilingual | null,
   /**
    * どこをめぐるか（①）：none＝まだ決めていない、nation＝全国から選ぶ（②に合う場所を人気の順に出す）、
@@ -785,7 +787,8 @@ function renderRoute() {
             <div class="stop-row"><button class="stop" data-id="${s.id}" type="button"><b>${i + 1}. ${isFood(s.id) ? (s.kind === "cafe" ? "☕ " : "🍽 ") : ""}${esc(nameOf(s))}${state.stamped.has(s.id) ? " 🔴" : ""}</b>
             <small>${esc(t("arrive"))} +${fmtMin(s.arriveMin)} ・ ${esc(t("stay"))} ${s.stayMin}${esc(t("minutes"))}</small></button>
             ${r.stops.length > 1 ? `<button class="btn remove-stop" data-id="${s.id}" type="button">✕ ${esc(t("removeStop"))}</button>` : ""}</div>
-            <a class="food-link" href="${esc(foodLink(s.lat, s.lon))}" target="_blank" rel="noopener" title="${esc(t("findFood"))}">🍴 ${esc(t("foodShort"))}</a></li>`).join("")}</ol>
+            ${isFood(s.id) ? "" : `<button class="food-link food-jump" data-id="${s.id}" type="button">🍴 ${esc(t("foodShort"))} ↓</button>`}</li>`).join("")}</ol>
+        ${jumpBarHtml(r)}
         ${realWalk.has(r)
           ? `<p class="muted small">🚶 ${esc(t("walkReal"))} <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">${esc(t("fixMap"))}</a></p>`
           : `<p class="muted small">⚠ ${esc(state.routeEstimate?.[lang] ?? "")}</p>`}
@@ -917,15 +920,30 @@ function renderRoute() {
     if (r && x) addStop(r, x);
   }));
   el.querySelectorAll<HTMLButtonElement>(".route-tab").forEach((b) => b.addEventListener("click", () => { state.activeRoute = Number(b.dataset.i); drawRoute(); renderRoute(); }));
+  // 名所ごとの「近くの食事」：下のカフェ・レストランの一覧を、その名所の近くのお店に切りかえて、そこまで動かす
+  el.querySelectorAll<HTMLButtonElement>(".food-jump").forEach((b) => b.addEventListener("click", async () => {
+    state.foodFocus = b.dataset.id!;
+    const s = r?.stops.find((x) => x.id === state.foodFocus);
+    if (s && !foodByStop.has(s.id)) {
+      try { foodByStop.set(s.id, (await api.foodNear([[s.lat, s.lon]])).food ?? []); } catch { foodByStop.set(s.id, []); }
+    }
+    renderRoute();
+    scrollPanelTo("#sec-food");
+  }));
+  document.querySelector("#food-all")?.addEventListener("click", () => { state.foodFocus = null; renderRoute(); scrollPanelTo("#sec-food"); });
+  // 「ルートに足せるもの」の案内：押すと、その一覧まで動かす
+  el.querySelectorAll<HTMLButtonElement>(".jump").forEach((b) => b.addEventListener("click", () => {
+    scrollPanelTo(`#${b.dataset.to}`);
+  }));
   el.querySelectorAll<HTMLButtonElement>(".add-food").forEach((b) => b.addEventListener("click", () => {
-    const x = foodCache.get(foodKey(r!))?.find((f) => f.id === b.dataset.id);
+    const x = foodListOf(r!).find((f) => f.id === b.dataset.id);
     if (r && x) addStop(r, foodAsNearby(x));
   }));
   el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => {
     const id = b.dataset.id!;
     // カフェ・レストランには解説がないので、地図をそこへ動かすだけ
     if (isFood(id)) {
-      const f = r?.stops.find((x) => x.id === id) ?? foodCache.get(foodKey(r!))?.find((x) => x.id === id);
+      const f = r?.stops.find((x) => x.id === id) ?? foodListOf(r!).find((x) => x.id === id);
       if (f) map.easeTo({ center: [f.lon, f.lat], zoom: Math.max(map.getZoom(), 17), duration: 600 });
       return;
     }
@@ -1025,7 +1043,7 @@ async function doPlan(f: HTMLFormElement) {
       state.routes = []; state.routeNotice = null;
       state.suggest = list; state.suggestTitle = { ja: `全国の「${themeLabel(form.theme)}」（人気の順）。押すと、そこから始まるルートを作ります`, en: `"${themeLabel(form.theme)}" across Japan (most popular first). Tap one to start a route there` };
       drawRoute(); renderRoute();
-      $(".suggest")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      scrollPanelTo(".suggest");
       return;
     }
     // 地図の場所・地名でめぐるときは、出発地点を選ばない（サーバーが、その地域の名所から始める）
@@ -1043,7 +1061,7 @@ function applyResult(res: Awaited<ReturnType<typeof api.planRoutes>>) {
   // その地域の名所から始めたとき・作品の場所から始めたときは、地図の出発地点もそこに動かす
   if (res.startUsed) { setStart("spot", res.startUsed.lat, res.startUsed.lon, { ja: res.startUsed.name_ja, en: res.startUsed.name_en ?? res.startUsed.name_ja }, false); state.firstId = res.startUsed.id; }
   state.area = area === "nation" && res.startUsed ? "place" : area;
-  state.routes = res.routes; state.activeRoute = 0; state.nearby = res.nearby ?? [];
+  state.routes = res.routes; state.activeRoute = 0; state.nearby = res.nearby ?? []; state.foodFocus = null;
   state.routeNotice = res.notice; state.routeEstimate = res.estimate; state.suggest = res.suggest ?? []; state.suggestTitle = null;
   if (!res.routes.length && !res.outOfArea && !res.notice) toast(t("noRoute"));
   drawRoute();
@@ -1051,7 +1069,7 @@ function applyResult(res: Awaited<ReturnType<typeof api.planRoutes>>) {
   if (res.routes.length) {
     const first = res.routes[0].stops[0];
     if (first) map.easeTo({ center: [first.lon, first.lat], zoom: Math.max(map.getZoom(), 14), duration: 600 });
-    $("#route-result")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    scrollPanelTo("#route-result");
   }
 }
 
@@ -1086,7 +1104,7 @@ function stopsNearHtml(r: api.Route): string {
   if (!list.length) return "";
   const lang = getLang();
   const dist = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10}m` : `${(m / 1000).toFixed(1)}km`);
-  return `<div class="nearby stops-near"><h4>${esc(t("stopsNearTitle"))}</h4><p class="muted small">${esc(t("stopsNearHint"))}</p><ul>${list.map((x, i) => `
+  return `<div class="nearby stops-near" id="sec-stops"><h4>${esc(t("stopsNearTitle"))}</h4><p class="muted small">${esc(t("stopsNearHint"))}</p><ul>${list.map((x, i) => `
     <li><span class="nb-name"><b>${x.kind === "station" ? "🚉" : "🚌"} ${esc(stopName(x, lang))}</b><small>${esc(t("stopsNearDist"))} ${dist(x.m)}</small></span>
       <button class="btn ghost from-stop" data-i="${i}" type="button">${esc(t("walkFromHere"))}</button></li>`).join("")}</ul></div>`;
 }
@@ -1122,20 +1140,64 @@ const cuisineOf = (c: string | null, lang: "ja" | "en") => {
  * （カフェは 30分・レストランは 50分の滞在として計算）。もうルートに入っているお店は出さない
  */
 function foodNearHtml(r: api.Route): string {
-  const key = foodKey(r);
-  const list = foodCache.get(key);
-  if (!list) { loadFoodNear(r); return ""; }
+  const focus = state.foodFocus ? r.stops.find((s) => s.id === state.foodFocus) : undefined;
+  const list = focus ? foodByStop.get(focus.id) : foodCache.get(foodKey(r));
+  if (!list) { if (!focus) loadFoodNear(r); return ""; }
   const inRoute = new Set(r.stops.map((s) => s.id));
   const rest = list.filter((x) => !inRoute.has(x.id)).slice(0, 12);
-  if (!rest.length) return "";
   const lang = getLang();
-  return `<div class="nearby food-near"><h4>${esc(t("foodNearTitle"))}</h4><p class="muted small">${esc(t("foodNearHint"))}</p><ul>${rest.map((x) => {
+  const title = focus ? t("foodNearOf", { name: nameOf(focus) }) : t("foodNearTitle");
+  return `<div class="nearby food-near" id="sec-food"><h4>🍴 ${esc(title)}</h4>
+    ${focus ? `<button class="link" id="food-all" type="button">${esc(t("foodNearAll"))}</button>` : ""}
+    <p class="muted small">${esc(t("foodNearHint"))}</p>
+    ${rest.length ? `<ul>${rest.map((x) => {
     const cu = cuisineOf(x.cuisine, lang);
+    const name = lang === "en" ? x.name_en ?? x.name : x.name;
     return `
-    <li><button class="stop nb-name" data-id="${esc(x.id)}" type="button"><b>${x.kind === "cafe" ? "☕" : "🍽"} ${esc(lang === "en" ? x.name_en ?? x.name : x.name)}</b>
-      <small>${esc(t(x.kind === "cafe" ? "foodCafe" : "foodRestaurant"))}${cu ? ` ・ ${esc(cu)}` : ""} ・ ${esc(t("stopsNearDist"))} ${x.m}m</small></button>
+    <li><span class="nb-name"><button class="stop" data-id="${esc(x.id)}" type="button"><b>${x.kind === "cafe" ? "☕" : "🍽"} ${esc(name)}</b>
+      <small>${esc(t(x.kind === "cafe" ? "foodCafe" : "foodRestaurant"))}${cu ? ` ・ ${esc(cu)}` : ""} ・ ${esc(t(focus ? "foodFromStop" : "stopsNearDist"))} ${x.m}m</small></button>
+      <a class="food-more" href="${esc(shopLink(x))}" target="_blank" rel="noopener">${esc(t("foodMore"))} ↗</a></span>
       <button class="btn add-stop add-food" data-id="${esc(x.id)}" type="button">${esc(t("addStop"))}</button></li>`;
-  }).join("")}</ul><p class="muted small">${esc(t("foodNearNote"))}</p></div>`;
+  }).join("")}</ul>` : `<p class="muted small">${esc(t("foodNone"))}</p>`}
+    <p class="muted small">${esc(t("foodNearNote"))}</p></div>`;
+}
+
+/**
+ * 横の板（携帯では下の板）の中だけを動かして、その一覧を見せる。
+ * scrollIntoView だと、携帯では画面全体まで動いて地図がずれるため
+ */
+function scrollPanelTo(sel: string) {
+  const el = document.querySelector<HTMLElement>(sel);
+  if (!el) return;
+  let box = el.parentElement;
+  while (box && !(box.scrollHeight > box.clientHeight && /(auto|scroll)/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+  if (!box) return;
+  box.scrollTo({ top: box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - 8, behavior: "smooth" });
+}
+
+/** お店の中身（写真・メニュー・口コミ・営業時間）は Google マップで見る。名前と場所で探す */
+const shopLink = (x: api.FoodNear) => `https://www.google.com/maps/search/${encodeURIComponent(x.name)}/@${x.lat.toFixed(5)},${x.lon.toFixed(5)},18z`;
+/** 名所ごとの近くのお店（「近くの食事」を押したときに聞く） */
+const foodByStop = new Map<string, api.FoodNear[]>();
+/** 今出しているお店の一覧（追加するときに探す） */
+const foodListOf = (r: api.Route) => [...(foodCache.get(foodKey(r)) ?? []), ...(state.foodFocus ? foodByStop.get(state.foodFocus) ?? [] : [])];
+
+/**
+ * 「ルートに足せるもの」の案内。ルートのすぐ下に出し、押すと下の一覧まで動く。
+ * 携帯では一覧がずっと下にあって気づきにくいので、数と一緒に出す
+ */
+function jumpBarHtml(r: api.Route): string {
+  const inRoute = new Set(r.stops.map((s) => s.id));
+  const nNear = Math.min(state.nearby.filter((n) => !inRoute.has(n.id)).length, 12);
+  const nFood = Math.min((foodCache.get(foodKey(r)) ?? []).filter((x) => !inRoute.has(x.id)).length, 12);
+  const nStops = r.legs[0]?.walkMin === 0 ? stopsNear.get(r)?.length ?? 0 : 0;
+  const items = [
+    nNear ? `<button class="jump" data-to="sec-nearby" type="button">📍 ${esc(t("jumpNearby"))} <b>${nNear}</b></button>` : "",
+    nFood ? `<button class="jump" data-to="sec-food" type="button">🍴 ${esc(t("jumpFood"))} <b>${nFood}</b></button>` : "",
+    nStops ? `<button class="jump" data-to="sec-stops" type="button">🚉 ${esc(t("jumpStops"))} <b>${nStops}</b></button>` : "",
+  ].filter(Boolean);
+  if (!items.length) return "";
+  return `<div class="jump-bar"><p>⬇ ${esc(t("jumpTitle"))}</p><div class="jump-list">${items.join("")}</div></div>`;
 }
 
 /** ルートの下に出す、まだ入っていない近くの名所（近い順に12か所まで） */
@@ -1144,7 +1206,7 @@ function nearbyHtml(r: api.Route): string {
   const list = state.nearby.filter((n) => !inRoute.has(n.id)).slice(0, 12);
   if (!list.length) return "";
   const dist = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10}m` : `${(m / 1000).toFixed(1)}km`);
-  return `<div class="nearby"><h4>${esc(t("nearbyTitle"))}</h4><p class="muted small">${esc(t("nearbyHint"))}</p><ul>${list.map((n) => `
+  return `<div class="nearby" id="sec-nearby"><h4>📍 ${esc(t("nearbyTitle"))}</h4><p class="muted small">${esc(t("nearbyHint"))}</p><ul>${list.map((n) => `
     <li><button class="stop nb-name" data-id="${n.id}" type="button"><b>${esc(nameOf(n))}</b>
       <small>${esc(t(`kind_${n.kind}` as Key))} ・ ${esc(t("fromStartM"))} ${dist(n.distanceM)}${n.known ? ` ・ <span class="badge">★ ${esc(t("knownBadge"))}</span>` : ""}</small></button>
       <button class="btn add-stop" data-id="${n.id}" type="button">${esc(t("addStop"))}</button></li>`).join("")}</ul></div>`;

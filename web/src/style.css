@@ -170,3 +170,13 @@ fieldset.step:disabled .chip, fieldset.step:disabled input, fieldset.step:disabl
 .stops-near .nb-name b, .stops-near .nb-name small { display: block; }
 .stops-near .nb-name small { color: #777; }
 .stops-near .from-stop { flex: none; padding: 6px 10px; font-size: 13px; }
+/* ルートのすぐ下の「ルートに足せるもの」：押すと下の一覧へ動く（携帯で一覧に気づけるように） */
+.jump-bar { margin: 10px 0; padding: 10px; border-radius: 12px; background: var(--accent-soft); }
+.jump-bar p { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--accent); }
+.jump-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.jump { border: 1px solid var(--accent); background: #fff; color: var(--accent); border-radius: 999px; padding: 8px 12px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.jump b { margin-left: 2px; }
+button.food-link { border: 0; background: none; padding: 2px 0; cursor: pointer; text-decoration: underline; }
+.food-near .nb-name { display: grid; gap: 2px; }
+.food-more { font-size: 12px; color: var(--accent); margin-left: 12px; }
+.nearby .link { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0; font-size: 13px; }
