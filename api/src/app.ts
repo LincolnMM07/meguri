@@ -405,7 +405,7 @@ export function createApp(db: pg.Pool, config: Config) {
           : tag
             ? { ja: "作品とのつながりは、作品や名所の公式ページか、Wikidata（撮影場所・舞台の記録）に載っているものだけを使っています。各名所の「事実」から出典を開けます。", en: "Links to works come only from official pages of the work or the place, or from Wikidata (filming location / narrative location). Open the source from \"Facts\" on each place." }
             : null,
-      estimate: { ja: "歩く時間は、直線距離の1.3倍を道のりとして出した目安です。実際の道順と時間は「Googleマップで道順を見る」で確かめてください", en: "Walking times assume the path is 1.3× the straight-line distance. Check the real route with \"Open in Google Maps\"" },
+      estimate: { ja: "歩く時間は、道に沿った距離（道のりの表）で出した目安です。表にない区間は、まっすぐの距離の1.3倍で出しています。実際の道順と時間は「Googleマップで道順を見る」で確かめてください", en: "Walking times use road distances from our table. Pairs not in the table use 1.3× the straight-line distance. Check the real route with \"Open in Google Maps\"" },
     });
   });
 
