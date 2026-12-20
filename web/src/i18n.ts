@@ -166,6 +166,7 @@ const dict = {
   pickNationwide: { ja: "全国から行き先を選ぶ", en: "Pick a place anywhere in Japan" },
   suggestHere: { ja: "ここから始めるルートを作る", en: "Start a route here" },
   startHereLabel: { ja: "ここから出発", en: "Start" },
+  nextDoor: { ja: "すぐ隣（徒歩1分未満）", en: "Right next door (under 1 min)" },
   addNearby: { ja: "近くの名所も一緒にめぐる", en: "Add nearby sights too" },
   walkReal: { ja: "道順と歩く時間は、OpenStreetMap の道から計算しました（道順：OSRM／FOSSGIS）。工事や通行止めは反映されません。", en: "Walking paths and times are computed on OpenStreetMap roads (routing: OSRM / FOSSGIS). Closures are not reflected." },
   fixMap: { ja: "地図の間違いを知らせる", en: "Report a map error" },
