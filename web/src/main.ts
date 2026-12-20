@@ -69,10 +69,11 @@ const state = {
   suggest: [] as api.Suggest[],
   suggestTitle: null as api.Bilingual | null,
   /**
-   * どこをめぐるか：map＝地図で見ている場所、place＝地名で探した場所（この2つは、その地域の名所から始める）、
-   * gps＝現在地から歩く、exact＝選んだ名所から始める（名所の「ここから出発」・近い順や全国の一覧から選んだとき）
+   * どこをめぐるか（①）：none＝まだ決めていない、nation＝全国から選ぶ（②に合う場所を人気の順に出す）、
+   * place＝その地域の名所から始める（作品の場所から始めたときなど）、gps＝現在地から歩く、
+   * exact＝選んだ駅・地名・名所から歩く（探した候補・名所の「ここから出発」・一覧から選んだとき）
    */
-  area: "map" as "map" | "place" | "gps" | "exact",
+  area: "none" as "none" | "nation" | "place" | "gps" | "exact",
   /** 必ず1番目に寄る名所（一覧から選んだ場所など） */
   firstId: null as string | null,
 };
@@ -120,8 +121,9 @@ map.on("load", async () => {
     "circle-color": ["match", ["get", "kind"], ...Object.entries(KIND_COLOR).flat(), "#546e7a"] as never,
     // 引いて見ているときは点を小さくする（日本全体を見たとき、点が重なり合わないように）
     "circle-radius": ["interpolate", ["linear"], ["zoom"],
-      5, ["interpolate", ["linear"], ["get", "popularity"], 0, 2, 100, 4],
-      11, ["interpolate", ["linear"], ["get", "popularity"], 0, 5, 40, 9, 100, 12]] as never,
+      // 人気（0〜100。Wikipedia で読まれた回数を対数にしたもの）。ふつうの名所は 30〜60 なので、よく知られた所（70〜）だけ大きくする
+      5, ["interpolate", ["linear"], ["get", "popularity"], 0, 1.5, 50, 2, 100, 4],
+      11, ["interpolate", ["linear"], ["get", "popularity"], 0, 4, 40, 5, 70, 8, 100, 12]] as never,
     "circle-stroke-color": "#fff", "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 5, 0.5, 11, 2] as never,
   };
   map.addLayer({ id: "spots-overview", type: "circle", source: "spots", "source-layer": "overview", maxzoom: DETAIL_ZOOM, paint: spotPaint });
@@ -200,7 +202,6 @@ map.on("load", async () => {
   api.hidden().then((h) => { h.hidden.forEach((x) => state.hidden.add(`${x.place_id}:${x.lang}`)); renderSpot(); }).catch(() => {});
   map.on("moveend", refreshUserSpots);
   // 「地図で見ている場所」でめぐるときは、地図を動かすと、めぐる場所の名前も変わる
-  map.on("moveend", () => { const l = document.querySelector("#area-label"); if (l && state.area === "map") l.textContent = areaLabel(); });
 });
 
 // ---- 名所の解説（区画のファイル）----
@@ -268,6 +269,9 @@ async function findPlaces(q: string) {
 }
 /** 欄に書いたまま、まだ候補を選んでいない言葉（画面を描き直しても消さない） */
 let geoText = "";
+/** ②（何を見たい）・③（何時間）を、自分で選んだか。選ぶまで次の問いとルートを作るボタンは押せない */
+const chosen = { what: false, time: false };
+const stepOk = () => ({ where: state.area !== "none", what: chosen.what, time: chosen.time });
 
 function setStart(key: StartKey, lat: number, lon: number, name: api.Bilingual | null, fly = true, placeId?: string) {
   state.start = { key, lat, lon, name, placeId };
@@ -527,9 +531,11 @@ function renderSpot() {
     // このスポットを出発地点にして、すぐにルートを作る
     setStart("spot", s.lat, s.lon, { ja: s.name_ja, en: s.name_en ?? s.name_ja }, false, s.id);
     state.area = "exact";
+    geoText = "";
     showTab("route");
     renderRoute();
-    doPlan($("#route-form") as HTMLFormElement);
+    // ②③がもう決まっていれば、すぐに作る。まだなら、②③を選ぶ画面を開いたままにする
+    if (chosen.what && chosen.time) doPlan($("#route-form") as HTMLFormElement);
   });
   document.querySelector("#btn-report")?.addEventListener("click", () => doReport(s.id));
   bindDevLoc();
@@ -652,16 +658,12 @@ function themeLabel(value: string): string {
 /** 「どこをめぐる？」の今の答え（地図の場所なら、地図の真ん中にいちばん近い駅の名前で出す） */
 function areaLabel(): string {
   const lang = getLang();
-  // 欄に書いたところ（まだ候補を選んでいなくても、ルートを作るときにそこを探して歩き始める）
-  if (geoText.trim()) return `${geoText.trim()}${t("walkFrom")}`;
-  if (state.area === "map") {
-    const c = map.getCenter();
-    const s = nearestStart(c.lat, c.lng);
-    return s ? `${lang === "en" ? s.en : s.ja}${t("around")}` : t("area_map");
-  }
+  // まだ決めていない：欄に書いているときは「候補から選んで」と案内する（書いただけでは決まらない）
+  if (state.area === "none") return geoText.trim() ? t("area_pickHint") : t("area_none");
+  if (state.area === "nation") return t("area_nation");
   if (state.area === "gps") return t("area_gps");
   if (state.area === "exact" && !state.firstId && state.start.name) return `${state.start.name[lang]}${t("walkFrom")}`;
-  return state.start.name ? `${state.start.name[lang]}${state.area === "place" ? t("around") : ""}` : t("area_map");
+  return state.start.name ? `${state.start.name[lang]}${state.area === "place" ? t("around") : ""}` : t("area_none");
 }
 function timeLabel(m: number) { return getLang() === "en" ? `${m / 60}h` : `${m / 60}時間`; }
 
@@ -672,24 +674,27 @@ function renderRoute() {
   const done = state.routes.length > 0;
   const summary = `${form.work ? `「${form.work}」` : themeLabel(form.theme)}・${timeLabel(form.minutes)}・${areaLabel()}`;
   const moreSelected = !QUICK_THEMES.some((x) => x.value === form.theme);
+  const ok = stepOk();
   el.innerHTML = `
     <details class="cond" ${done ? "" : "open"}>
       <summary>${done ? `<span class="cond-sum">${esc(summary)}</span><span class="cond-edit">${esc(t("changeCond"))}</span>` : `<b>${esc(t("makeTitle"))}</b>`}</summary>
     <form id="route-form" class="route-form">
       <h3 class="q">${esc(t("q_where"))}</h3>
       <div class="chips">
-        <button type="button" class="chip ${state.area === "map" && !geoText.trim() ? "on" : ""}" data-area="map">🗺 ${esc(t("area_map"))}</button>
-        <button type="button" class="chip ${state.area === "gps" && !geoText.trim() ? "on" : ""}" data-area="gps">📍 ${esc(t("area_gps"))}</button>
+        <button type="button" class="chip ${state.area === "gps" ? "on" : ""}" data-area="gps">📍 ${esc(t("area_gps"))}</button>
+        <button type="button" class="chip ${state.area === "nation" ? "on" : ""}" data-area="nation">🗾 ${esc(t("area_nationChip"))}</button>
       </div>
       <div class="geo-row"><input id="geo-q" type="search" maxlength="80" value="${esc(geoText)}" placeholder="${esc(t("areaHint"))}"/><button class="btn ghost" id="geo-btn" type="button">${esc(t("geoSearch"))}</button></div>
       <div id="geo-results"></div>
       <p class="area-now">${esc(t("area_now"))}<b id="area-label">${esc(areaLabel())}</b></p>
 
+      <fieldset class="step" id="step-what" ${ok.where ? "" : "disabled"}>
       <h3 class="q">${esc(t("q_what"))}</h3>
+      <p class="step-lock" ${ok.where ? "hidden" : ""}>${esc(t("lock_where"))}</p>
       <input type="hidden" name="theme" value="${esc(form.theme)}"/>
       <div class="chips">${QUICK_THEMES.filter((x) => themeCount(x.value) >= MIN_THEME_SPOTS).map((x) =>
-        `<button type="button" class="chip ${!form.work && x.value === form.theme ? "on" : ""}" data-theme="${esc(x.value)}">${esc(t(x.label))}</button>`).join("")}</div>
-      <details class="more" ${moreSelected && !form.work ? "open" : ""}><summary>${esc(t("moreThemes"))}</summary>
+        `<button type="button" class="chip ${chosen.what && !form.work && x.value === form.theme ? "on" : ""}" data-theme="${esc(x.value)}">${esc(t(x.label))}</button>`).join("")}</div>
+      <details class="more" ${chosen.what && moreSelected && !form.work ? "open" : ""}><summary>${esc(t("moreThemes"))}</summary>
         <select id="theme-more"><option value="">—</option>${THEME_GROUPS.map((g) => {
           const items = g.items.filter((x) => x.value && !QUICK_THEMES.some((q) => q.value === x.value) && themeCount(x.value) >= MIN_THEME_SPOTS);
           if (!items.length) return "";
@@ -697,17 +702,21 @@ function renderRoute() {
         }).join("")}${workThemeOptions()}</select>
       </details>
       <input name="work" type="search" maxlength="60" value="${esc(form.work)}" placeholder="${esc(t("workNameHint2"))}"/>
+      </fieldset>
 
+      <fieldset class="step" id="step-time" ${ok.where && ok.what ? "" : "disabled"}>
       <h3 class="q">${esc(t("q_time"))}</h3>
+      <p class="step-lock" id="lock-time" ${ok.where && ok.what ? "hidden" : ""}>${esc(t(ok.where ? "lock_what" : "lock_where"))}</p>
       <input type="hidden" name="minutes" value="${form.minutes}"/>
-      <div class="chips">${TIME_CHOICES.map((m) => `<button type="button" class="chip ${m === form.minutes ? "on" : ""}" data-min="${m}">${esc(timeLabel(m))}</button>`).join("")}</div>
+      <div class="chips">${TIME_CHOICES.map((m) => `<button type="button" class="chip ${chosen.time && m === form.minutes ? "on" : ""}" data-min="${m}">${esc(timeLabel(m))}</button>`).join("")}</div>
       <details class="more"><summary>${esc(t("detailSettings"))}</summary>
         <label>${esc(t("pace"))}<select name="pace">${["slow", "normal", "fast"].map((p) =>
           `<option value="${p}" ${p === form.pace ? "selected" : ""}>${esc(t(`pace_${p}` as Key))}</option>`).join("")}</select></label>
         <label class="check"><input type="checkbox" name="avoidCrowds" ${form.avoidCrowds ? "checked" : ""}/> ${esc(t("avoidCrowds"))}</label>
       </details>
-      <button class="btn primary wide" type="submit">${esc(t("makeRoute"))}</button>
-      ${form.theme || form.work ? `<button class="btn ghost wide" id="btn-top" type="button">🗾 ${esc(t("pickNationwide"))}</button>` : ""}
+      </fieldset>
+      <button class="btn primary wide" type="submit" ${ok.where && ok.what && ok.time ? "" : "disabled"}>${esc(t("makeRoute"))}</button>
+      <p class="muted small make-note">${esc(t(state.area === "nation" && !form.work ? "makeRouteNoteNation" : "makeRouteNote"))}</p>
     </form>
     </details>
     ${state.routeNotice ? `<p class="notice">${esc(state.routeNotice[lang])}</p>` : ""}
@@ -738,7 +747,7 @@ function renderRoute() {
   f.querySelectorAll<HTMLButtonElement>("[data-area]").forEach((b) => b.addEventListener("click", () => {
     saveForm(f);
     geoText = "";
-    if (b.dataset.area === "map") { state.area = "map"; renderRoute(); return; }
+    if (b.dataset.area === "nation") { state.area = "nation"; state.firstId = null; renderRoute(); return; }
     // 現在地：すでに GPS を追っているなら、その現在地を使う（ボタンを押すと追跡が止まってしまうので）
     const watching = (geolocate as unknown as { _watchState?: string })._watchState !== "OFF";
     if (watching && state.me && !state.manualStart) { useGpsStart(state.me.lat, state.me.lon, state.meAcc); return; }
@@ -747,15 +756,27 @@ function renderRoute() {
   // 何を見たい？
   f.querySelectorAll<HTMLButtonElement>("[data-theme]").forEach((b) => b.addEventListener("click", () => {
     setHidden("theme", b.dataset.theme ?? ""); (f.querySelector("input[name=work]") as HTMLInputElement).value = "";
+    chosen.what = true;
     saveForm(f); renderRoute();
   }));
-  ($("#theme-more") as HTMLSelectElement).value = moreSelected ? form.theme : "";
+  ($("#theme-more") as HTMLSelectElement).value = chosen.what && moreSelected ? form.theme : "";
   ($("#theme-more") as HTMLSelectElement).addEventListener("change", (e) => {
-    setHidden("theme", (e.target as HTMLSelectElement).value); (f.querySelector("input[name=work]") as HTMLInputElement).value = "";
+    const v = (e.target as HTMLSelectElement).value;
+    setHidden("theme", v); (f.querySelector("input[name=work]") as HTMLInputElement).value = "";
+    chosen.what = v !== "";
     saveForm(f); renderRoute();
   });
+  // 作品名を書いたら、②は決まり（書いているあいだは描き直さず、次の問いとボタンだけ押せるようにする）
+  (f.querySelector("input[name=work]") as HTMLInputElement).addEventListener("input", (e) => {
+    const has = (e.target as HTMLInputElement).value.trim() !== "";
+    if (has) { chosen.what = true; f.querySelectorAll("[data-theme]").forEach((b) => b.classList.remove("on")); }
+    const o = stepOk();
+    ($("#step-time") as HTMLFieldSetElement).disabled = !(o.where && o.what);
+    ($("#lock-time") as HTMLElement).hidden = o.where && o.what;
+    (f.querySelector("button[type=submit]") as HTMLButtonElement).disabled = !(o.where && o.what && o.time);
+  });
   // 何時間？
-  f.querySelectorAll<HTMLButtonElement>("[data-min]").forEach((b) => b.addEventListener("click", () => { setHidden("minutes", b.dataset.min!); saveForm(f); renderRoute(); }));
+  f.querySelectorAll<HTMLButtonElement>("[data-min]").forEach((b) => b.addEventListener("click", () => { setHidden("minutes", b.dataset.min!); chosen.time = true; saveForm(f); renderRoute(); }));
   // 地名・駅・名所で探す：めぐりの名所（すぐ出る）と、住所・地名（OpenStreetMap）の両方から
   const geoRun = async () => {
     const q = ($("#geo-q") as HTMLInputElement).value.trim();
@@ -784,27 +805,8 @@ function renderRoute() {
   ($("#geo-q") as HTMLInputElement).addEventListener("input", (e) => {
     geoText = (e.target as HTMLInputElement).value;
     const l = document.querySelector("#area-label"); if (l) l.textContent = areaLabel();
-    f.querySelectorAll<HTMLButtonElement>("[data-area]").forEach((b) => b.classList.toggle("on", !geoText.trim() && b.dataset.area === state.area));
   });
   ($("#geo-q") as HTMLInputElement).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); geoRun(); } });
-  // 全国から選ぶ：テーマ（作品）に合う場所を、人気の順に
-  document.querySelector("#btn-top")?.addEventListener("click", async () => {
-    saveForm(f);
-    try {
-      let list: api.Suggest[] = [];
-      if (form.work) {
-        // 作品名のときは、その作品の場所を全国から（ルートの API に「遠くでもよい」と頼む代わりに、地図の真ん中から作る）
-        const r = await api.planRoutes({ lat: map.getCenter().lat, lon: map.getCenter().lng, ...form, startAt: "spot" });
-        state.suggest = []; state.suggestTitle = null;
-        applyResult(r); return;
-      }
-      list = (await api.themeTop(form.theme)).results.map((x) => ({ ...x, km: null }));
-      state.routes = []; state.routeNotice = null;
-      state.suggest = list; state.suggestTitle = { ja: `全国の「${themeLabel(form.theme)}」（人気の順）。押すと、そこから始まるルートを作ります`, en: `"${themeLabel(form.theme)}" across Japan (most popular first). Tap one to start a route there` };
-      drawRoute(); renderRoute();
-      $(".suggest")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    } catch { toast(t("error")); }
-  });
   // 近い順・全国の場所を押したら、そこを出発地点にしてすぐ作る（その場所も立ち寄り先に入る）
   el.querySelectorAll<HTMLButtonElement>(".sug").forEach((b) => b.addEventListener("click", () => {
     const x = state.suggest[Number(b.dataset.i)];
@@ -829,8 +831,9 @@ function renderRoute() {
   // 最初からやり直す：ルート・条件・案内を消して、はじめの形に戻す
   document.querySelector("#route-reset")?.addEventListener("click", () => {
     state.routes = []; state.activeRoute = 0; state.routeNotice = null; state.routeEstimate = null;
-    state.suggest = []; state.suggestTitle = null; state.area = "map"; state.firstId = null;
+    state.suggest = []; state.suggestTitle = null; state.area = "none"; state.firstId = null;
     Object.assign(form, { theme: "", work: "", minutes: 180, pace: "normal", avoidCrowds: false });
+    chosen.what = false; chosen.time = false; geoText = "";
     drawRoute(); renderRoute();
     el.scrollTop = 0;
   });
@@ -907,20 +910,26 @@ async function doPlan(f: HTMLFormElement) {
   const btn = f.querySelector("button[type=submit]") as HTMLButtonElement;
   btn.disabled = true; btn.textContent = t("making");
   try {
-    // 欄に駅名などを書いたまま、候補を選ばずに押したとき：書いた場所を探して、そこから歩く（地図で見ている場所から作らない）
-    const typed = geoText.trim();
-    if (typed) {
-      const { best } = await findPlaces(typed);
-      if (!best) { toast(t("geoNone")); renderRoute(); return; }
-      geoText = "";
-      state.area = "exact";
-      setStart("spot", best.lat, best.lon, { ja: best.name, en: best.name }, false);
-      state.firstId = null;
+    const ok = stepOk();
+    if (!ok.where || !ok.what || !ok.time) { renderRoute(); return; }
+    // 全国から選ぶ：②に合う場所を、全国から人気の順に出す（押すと、そこから始まるルートを作る）
+    if (state.area === "nation") {
+      if (form.work) {
+        // 作品名のときは、その作品の場所から作る（サーバーが、地図の真ん中にいちばん近い作品の場所を選ぶ）
+        const r = await api.planRoutes({ lat: map.getCenter().lat, lon: map.getCenter().lng, ...form, startAt: "spot" });
+        state.suggest = []; state.suggestTitle = null;
+        applyResult(r); return;
+      }
+      const list = (await api.themeTop(form.theme)).results.map((x) => ({ ...x, km: null }));
+      state.routes = []; state.routeNotice = null;
+      state.suggest = list; state.suggestTitle = { ja: `全国の「${themeLabel(form.theme)}」（人気の順）。押すと、そこから始まるルートを作ります`, en: `"${themeLabel(form.theme)}" across Japan (most popular first). Tap one to start a route there` };
+      drawRoute(); renderRoute();
+      $(".suggest")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
     }
     // 地図の場所・地名でめぐるときは、出発地点を選ばない（サーバーが、その地域の名所から始める）
     const c = map.getCenter();
-    const where = state.area === "map" ? { lat: c.lat, lon: c.lng, startPlaceId: null, startAt: "spot" as const }
-      : state.area === "place" ? { lat: state.start.lat, lon: state.start.lon, startPlaceId: null, startAt: "spot" as const }
+    const where = state.area === "place" ? { lat: state.start.lat, lon: state.start.lon, startPlaceId: null, startAt: "spot" as const }
       : { lat: state.start.lat, lon: state.start.lon, startPlaceId: state.start.placeId ?? null, firstPlaceId: state.area === "exact" ? state.firstId : null };
     applyResult(await api.planRoutes({ ...where, ...form }));
   } catch { toast(t("error")); renderRoute(); }
@@ -932,7 +941,7 @@ function applyResult(res: Awaited<ReturnType<typeof api.planRoutes>>) {
   const area = state.area;
   // その地域の名所から始めたとき・作品の場所から始めたときは、地図の出発地点もそこに動かす
   if (res.startUsed) { setStart("spot", res.startUsed.lat, res.startUsed.lon, { ja: res.startUsed.name_ja, en: res.startUsed.name_en ?? res.startUsed.name_ja }, false); state.firstId = res.startUsed.id; }
-  state.area = area === "map" && res.startUsed ? "place" : area;
+  state.area = area === "nation" && res.startUsed ? "place" : area;
   state.routes = res.routes; state.activeRoute = 0;
   state.routeNotice = res.notice; state.routeEstimate = res.estimate; state.suggest = res.suggest ?? []; state.suggestTitle = null;
   if (!res.routes.length && !res.outOfArea && !res.notice) toast(t("noRoute"));
