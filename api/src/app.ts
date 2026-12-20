@@ -15,6 +15,7 @@ import { USER_SPOT, REPORT_REASONS, cleanName, hideByVotes } from "./userspots.j
 import { shapeGeo, type GeoRow } from "./geocode.js";
 import { haversineM, WORK_TYPES, isTagTheme, isWorkTag, nearbyList, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace } from "./route.js";
 import { tableWalk, walkPairsFrom, type WalkPairs } from "./walk-table.js";
+import { createLimiter } from "./rate-limit.js";
 
 export type Config = {
   checkinRadiusM: number;
@@ -60,6 +61,17 @@ const PACES: Pace[] = ["slow", "normal", "fast"];
 export function createApp(db: pg.Pool, config: Config) {
   const app = new Hono().basePath("/api");
   app.use("*", cors());
+
+  // 投稿の回数の制限：同じ人（IP）から、1分に30回を超える投稿は受け付けない（無料で行う。rate-limit.ts）
+  const postLimit = createLimiter({ limit: 30, windowMs: 60_000 });
+  app.use("*", async (c, next) => {
+    if (c.req.method === "POST") {
+      // CloudFront が付ける、見ている人の住所（ポート番号は外す）。無いときは、まとめて1つの人として数える
+      const ip = (c.req.header("cloudfront-viewer-address") ?? "unknown").replace(/:\d+$/, "");
+      if (!postLimit.allow(ip)) return c.json({ error: "少し待ってから、もう一度お試しください" }, 429);
+    }
+    await next();
+  });
 
   /** 候補の id だけに絞って walk_pairs を読む（表の全部は読まない）。読めなかったときは空にして、直線の目安で出す */
   const loadWalkPairs = config.loadWalkPairs ?? (async (ids: string[]): Promise<WalkPairs> => {
