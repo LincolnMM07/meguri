@@ -1,87 +1,158 @@
 # Meguri（めぐり）
 
-京都府を歩いて回る、スタンプラリーの地図アプリです。テーマ（神社・お寺・歴史など）と使える時間から、回るルートを3案作ります。スポットでは、その場所の歴史の事実を日本語と英語で読めます。スポットに近づくと、スタンプを押せます。
+**日本全国の名所を、歩いてめぐるための地図アプリ**です。
+テーマ（お寺・神社・世界遺産・アニメの舞台など）と使える時間を選ぶと、歩いて回るルートを3案作ります。名所では、その場所の歴史の事実を日本語と英語で読めます。名所に近づくと、スタンプを押せます。
 
-**情報の正しさを、仕組みで守ります。** 確認する人がいない前提で作っています。
-- 事実は、公開データ（Wikidata）から出典つきで取り、自分の倉庫（PostGIS）に保管します。
-- 解説は、倉庫の事実を決まった形の文にはめて作ります（AIは使いません）。
-- 不確かなものは出しません。年に諸説あれば「諸説あり」とし、英語名が確かでない項目は英語の文に入れません。
+**公開中**：https://d3q2pdl2rn8h1g.cloudfront.net （スマホ向け。パソコンでも動きます）
 
-## 今の段階（2026-12-17）：自分のPCで動く形
-| 部分 | 今 | AWS に出すとき（予定） |
+| 地図（京都・岡崎〜祇園） | 名所の解説（清水寺） | 歩くルート（奈良駅から世界遺産） |
 |---|---|---|
-| 地図・スポット・解説 | `web/public/data/` の区画ごとの JSON（見ている範囲だけ読む）を Vite が配る | PMTiles と JSON を S3 に置き、CloudFront で配る |
-| 検索・ルート・チェックイン | Hono を Node で動かす（`api/src/server.ts`） | 同じ Hono を Lambda で動かす（`api/src/lambda.ts`） |
-| 倉庫 | Docker の PostGIS | Supabase（無料プラン）の PostGIS |
-| 仕入れ | PCで `npm run ingest` | EventBridge → Step Functions → Lambda（夜に、変わったものだけ） |
-| ログイン | なし（端末ごとの ID でスタンプを記録） | Cognito |
+| ![地図](docs/img/map.jpg) | ![解説](docs/img/spot.jpg) | ![ルート](docs/img/route.jpg) |
 
-## 動かし方
-必要なもの：Node.js 24、Docker Desktop
+- 47都道府県、**15,700か所**の名所
+- 名所の位置・種類・事実は、OpenStreetMap と Wikidata から集め、出典を付けて保存
+- ルートは、実際の道に沿った歩く道順と時間で出す
+
+---
+
+## いちばん大事にしたこと：間違った情報を出さない
+
+このアプリには、内容を確かめる人がいません。そこで、**間違った情報が出ない仕組み**を先に決め、それに合わせて作りました。
+
+1. **事実は、出典のはっきりした公開データだけから取る。** どの事実にも出典（Wikidata・Wikipedia・OpenStreetMap・公式ページ）を付けて、倉庫（PostGIS）に保存する。
+2. **解説の文に AI は使わない。** 保存した事実を、決まった形の文にあてはめて作る（[ingest/src/templates.ts](ingest/src/templates.ts)）。AI がもっともらしい作り話を書くのを防ぐため。
+3. **不確かなものは出さない。** 例：
+   - 昔の制度の「国宝」（今は国宝ではないもの）や、閉館した博物館・今はない建物は出さない
+   - Wikidata の値は、「優先」の印が付いたものがあればそれだけを使う（首里城の「できた年」が、建て直した年にならないように）
+   - 英語の名前が確かでないものは、英語の文に入れない
+   - OpenStreetMap の碑やお墓には、「その人物」や「その船」の Wikidata ID が付いていることがある。そのまま使うと、碑の前で「長門は戦艦です」と出てしまうので、使わない
+4. **転載を禁じているサイトの情報は使わない。** ファンのまとめサイトは出典にしない。アニメの舞台は、Wikidata の記録か、公式ページで確かめたものだけ。足りないところは、**現地にいる人が登録し、ほかの人が現地で確かめる**仕組みにした（「確認済み」とは書かない）。
+5. **ほかの人のサーバーに負担をかけない。** 無料で公開されている仕組み（Nominatim・OSRM・Wikidata）は、それぞれの決まり（1秒に1回まで など）を守り、一度聞いた答えは覚えて使い回す。日本全体の地図データは、1回だけまとめてダウンロードして手元で処理する。
+
+---
+
+## 位置情報の技術
+
+| 技術 | 使い方 |
+|---|---|
+| **PostGIS** | 名所の位置を `geography` 型で保存し、空間インデックス（GiST）を付ける。「ここから何m以内」（`ST_DWithin`）で、近くの名所・スタンプの判定（50m以内）・聖地の確認（100m以内）を行う |
+| **MapLibre GL JS** | 地図を描く。名所は種類ごとに色を分け、ルートの線・出発地点・聖地の★を重ねる |
+| **PMTiles** | 地図に描く名所の点を、1つのファイル（約6MB）にまとめて S3 から配る。地図は、そのうち**今見ている場所・拡大の度合いの部分だけ**を読む（HTTP の Range。京都を開いたときに読むのは約38KB）。引いたときは人気の上位だけの層、寄ったときは全部の層。作るのには GDAL 3.13 を使う（[ingest/src/pmtiles.ts](ingest/src/pmtiles.ts)） |
+| **QGIS 3.44** | 名所の集まり方を六角形のマスで数えて地図にし、位置からデータの間違いを点検する。点検で、海の底に沈んだ軍艦などを見つけて直した（[qgis/README.md](qgis/README.md)） |
+| **OpenStreetMap（Geofabrik の日本全体のファイル）** | 名所の位置・種類・営業時間。pyosmium で、日本全体のファイル（.osm.pbf）から名所だけを取り出す |
+| **OSRM**（FOSSGIS 運営） | 実際の道に沿った歩く道順と時間 |
+| **Nominatim** | 「奈良駅」などの地名から、ルートの出発地点を決める |
+
+<p>
+<img src="qgis/out/hex_japan.png" alt="全国の名所の集まり方（QGIS）" width="49%">
+<img src="qgis/out/hex_kansai.png" alt="関西の名所の集まり方（QGIS）" width="49%">
+</p>
+
+---
+
+## 仕組み
+
+```mermaid
+flowchart LR
+  subgraph 仕入れ["仕入れ（手元の PC）"]
+    OSM[OpenStreetMap<br/>日本全体のファイル] --> F[fetch / load]
+    WD[Wikidata・Wikipedia] --> F
+    F --> DB[(PostGIS<br/>事実と出典)]
+    F --> FILES[配るファイル<br/>spots.pmtiles・解説の区画]
+  end
+  subgraph AWS
+    CF[CloudFront] --> S3[S3<br/>画面・PMTiles・解説]
+    CF --> L[Lambda<br/>Hono の API]
+  end
+  L --> SB[(Supabase<br/>PostGIS)]
+  L --> OSRM[OSRM]
+  L --> NOM[Nominatim]
+  FILES --> S3
+  DB -. 同じ中身 .-> SB
+  U[スマホ] --> CF
+```
+
+| 部分 | 使ったもの | 理由 |
+|---|---|---|
+| 画面 | TypeScript、Vite、MapLibre GL JS、pmtiles | 軽く、スマホでも速く動くように |
+| API | Hono（TypeScript）を AWS Lambda で動かす | 使ったときだけ動くので、費用がほぼかからない |
+| 倉庫 | Supabase の PostGIS（東京）。手元では Docker の PostGIS | 位置の計算を倉庫の中で行うため |
+| 配信 | S3 ＋ CloudFront | 画面・PMTiles・解説のファイルを、速く安く配るため |
+| インフラ | AWS CDK | 同じ環境を何度でも作り直せるように |
+| パスワード | AWS Systems Manager Parameter Store | パスワードをコードに書かないため |
+
+費用：AWS の無料プランと Supabase の無料プランの中で動かしています。
+
+### ルート3案の作り方（AI なし）
+1. 歩いて行ける範囲から、テーマに合う名所の候補を倉庫から取る
+2. 「点数 ÷ 増える時間」がいちばんよい名所を、いちばんよい位置に差し込む。時間がなくなるまで繰り返す（オリエンテーリング問題の簡単な解き方）
+3. 2-opt で順番を整える
+4. どの名所にも建てられた年があり、時代順に回っても時間が15%以内しか増えなければ、時代順にする
+- 王道：人気を重視／穴場：人気の低いものを重視し、王道と同じ名所は使わない／ゆったり：滞在を長めにし、3時間以上なら30分の休憩を入れる
+- 計算の中の歩く時間は「直線距離 × 1.3」の目安。でき上がったルートは、OSRM で道に沿った道順と時間に計算し直して出す
+
+テスト：[api/src/route.test.ts](api/src/route.test.ts)・[api/src/userspots.test.ts](api/src/userspots.test.ts)（`npm test -w api`）
+
+---
+
+## 動かし方（手元）
+
+必要なもの：Node.js 24、Docker Desktop、QGIS 3.44（PMTiles を作るのに、付いている GDAL を使う）
 
 ```powershell
 npm install
-npm run db:up          # PostGIS を起動（最初は倉庫の表も作られる）
-npm run ingest         # 仕入れ（OSM・Wikidata・Wikipedia）→ 倉庫 → 配るファイル（data/）
-npm run dev:api        # API  http://localhost:8787/api/health
-npm run dev:web        # 画面 http://localhost:5173
+npm run db:up                 # PostGIS を起動
+npm run schema -w ingest      # 倉庫の表を作る
+npm run ingest                # 仕入れ → 倉庫 → 配るファイル（web/public/data/）
+npm run dev:api               # API  http://localhost:8787/api/health
+npm run dev:web               # 画面 http://localhost:5173
 ```
 
-- 仕入れたものは `ingest/cache/` に保存されます。もう一度流しても、外には取りに行きません。取り直すときは `npm run fetch -w ingest -- --refresh` を使います。
-- PCには GPS がないので、画面の「🧪 テスト用」を押してから地図をタップすると、その場所を現在地にできます。
-
-テスト：`npm test -w api`（ルート計算のテスト）、`npm run typecheck`
-
-## AWS に出す（アカウント作成後）
-本人の作業（アカウント作成、ログイン設定）は [docs/AWS準備.md](docs/AWS準備.md) にまとめてあります。
-```powershell
-npm run cdk:synth                                   # 作る部品の一覧を手元で確認（アカウント不要）
-npx -w infra cdk bootstrap --profile meguri         # 最初に1回だけ
-npm run cdk:deploy -- --profile meguri -c budgetEmail=<通知先メール>
-```
-- 作るもの：CloudFront ＋ S3（画面）、Lambda（API、Function URL を CloudFront から署名つきで呼ぶ）、予算のアラート（月3ドル）
-- DB の接続文字列は、本人が Parameter Store の `/meguri/database-url`（SecureString）に入れる。コードには書かない
-- NAT ゲートウェイは作らない（Lambda は VPC の外）
+- 仕入れたものは `ingest/cache/` に保存されます。もう一度流しても、外には取りに行きません。
+- パソコンには GPS がないので、画面の「🧪 テスト用」を押してから地図をタップすると、その場所を現在地にできます（手元だけ。本番には出ません）。
+- AWS への出し方は [docs/AWS準備.md](docs/AWS準備.md) にあります。
 
 ## フォルダ
 ```
-db/schema.sql      倉庫の表（出典・スポット・事実・解説・スタンプ・報告）
-ingest/            仕入れ（fetch.ts）と、倉庫に入れて配るファイルを作る処理（load.ts）、型にはめた文（templates.ts）
-api/               Hono の API。ルート3案の計算は route.ts（AIなし）。lambda.ts が AWS 用の入口
-infra/             AWS CDK（CloudFront・S3・Lambda・予算のアラート）
-docs/              本人が行う手順（AWS の準備など）
-web/               MapLibre の画面（日英切り替え）
+db/schema.sql   倉庫の表（出典・名所・事実・解説・スタンプ・報告・聖地の登録）
+ingest/         仕入れ（fetch.ts）、倉庫に入れて配るファイルを作る（load.ts）、型にはめた文（templates.ts）、PMTiles（pmtiles.ts）
+api/            Hono の API。ルートの計算は route.ts。lambda.ts が AWS 用の入口
+web/            MapLibre の画面（日本語と英語）
+infra/          AWS CDK（CloudFront・S3・Lambda）
+qgis/           QGIS で名所を調べる手順と結果
+docs/           資料（アプリに使ったもの・全国に広げた記録・AWS の準備）
 ```
-
-## API
-| | 中身 |
-|---|---|
-| `GET /api/search?q=` / `?lat=&lon=&radius=` | 名前（日英）で探す／近くを探す（`ST_DWithin`） |
-| `POST /api/routes` | ルート3案（王道・穴場・ゆったり）。テーマはキーワードで判定し、AIには渡さない |
-| `POST /api/checkin` | スポットから半径 `CHECKIN_RADIUS_M`（仮に50m）以内ならスタンプを押す |
-| `GET /api/stamps?deviceId=` | 集めたスタンプ |
-| `POST /api/reports` | 間違いの報告。その解説をすぐ非表示にする |
-| `GET /api/hidden` | 非表示の解説の一覧（配るファイルは夜にしか更新されないため） |
-
-## ルート3案の作り方（AIなし）
-1. 歩いて行ける範囲の候補を倉庫から取る（テーマに合う種類だけ）
-2. 「点数 ÷ 増える時間」が一番よいスポットを、一番よい位置に差し込む。時間がなくなるまで繰り返す（オリエンテーリング問題の簡単な解き方）
-3. 2-opt で順番を整える
-4. 全部のスポットに建てられた年があり、時代順に回っても時間が15%以内しか増えなければ、時代順にする
-- 王道：人気を重視／穴場：人気の低いものを重視し、王道と同じスポットは使わない／ゆったり：滞在を長めにし、3時間以上なら30分の休憩を入れる
 
 ## 出典とライセンス
 - 地図：OpenFreeMap（© OpenMapTiles、© OpenStreetMap contributors）
+- 名所の位置・種類：OpenStreetMap（ODbL）
 - 事実：Wikidata（CC0）
-- スポットの記事：Wikipedia（CC BY-SA 4.0）。各スポットに記事へのリンクを表示
-- スポットの位置：OpenStreetMap（ODbL）
+- 名所の説明の冒頭：Wikipedia（CC BY-SA 4.0）。そのまま引用し、記事へのリンクを出す
+- 写真：Wikimedia Commons（写真ごとに、撮った人とライセンスを出す）
+- 道順：OSRM（FOSSGIS）、地名の検索：Nominatim（OpenStreetMap）
 
 ## まだできていないこと・分かっている弱点
-- **歩く時間は目安**：直線距離×1.3÷歩く速さで出している。坂や山道（例：花山天文台）は実際より短く出る。OpenRouteService か pgRouting に差し替える予定（`WalkTime` を替えるだけ）
-- **地図の線は直線**：道に沿った線ではない。道順は Google マップへのリンクで渡している
-- **チェックインは端末の位置をそのまま信じる**：位置を偽ればスタンプを押せる。本番ではログインと回数の制限を入れる
-- **「間違いを報告」はだれでも何度でも呼べる**：確認する人がいないので、報告されたらすぐ隠す（安全な側）。本番では回数の制限を入れる
-- **ログインなし**：スタンプは端末ごとの ID で記録している。ブラウザのデータを消すと消える
-- **範囲は京都府だけ**（`ingest/src/area.ts`。都道府県を足せば広がる）。作品の舞台は、公式ページで確かめられたものだけ（`ingest/data/works.json`）
-- AIの書き直し（②）、ルートの物語のAI、食事・休憩の場所、時間帯の演出、ボーナススタンプ、「続きは明日」は未実装
-- PWA は manifest だけ。オフラインで動く仕組み（service worker）はまだない
+- **名所の数に、地域で大きな差がある**：東京都 2,415か所に対して、宮崎県 74か所（QGIS で調べた）。名所の少ない地域では、ルートが短くなりやすい
+- **スタンプは、端末の位置をそのまま信じる**：位置を偽ればスタンプを押せる。ログインはなく、端末ごとの番号で記録している
+- **「間違いを知らせる」は、だれでも押せる**：確かめる人がいないので、知らされたらすぐ隠す（安全な側に倒す）
+- **データの更新は手で行う**：夜に自動で仕入れ直す仕組みはまだない
+- **オフラインでは動かない**
+
+---
+
+## 作り方について
+
+このアプリは、AI のプログラミング助手（Claude Code）と一緒に作りました。
+何を作るか、何を大事にするか、どのデータを使ってよいかは、作者が決めました。プログラムを書く作業の多くは AI が行い、作者は実際の画面で動きを確かめて、直してほしいところを伝えました。
+
+作者が決めたこと・気づいたことの例：
+- 確かめる人がいないので、間違った情報を出さないことを最優先にする（解説に AI を使わない）
+- 言葉は日本語と英語の2つにしぼる
+- 転載を禁じているサイトや、許可を取っていないファンのサイトの情報は使わない
+- 遠くに住んでいても、鎌倉のアニメの舞台のルートを見られるようにする（現地にいなくても旅の計画ができるように）
+- 名所を直線で結ぶのではなく、実際の道に沿った道順にする
+- 「奈良駅から」と選んでも奈良駅から始まらない、同じ名前の名所が見分けられない、などの使いにくさ
+- アニメの舞台は、現地の人が登録し、ほかの人が現地で確かめ合う形にする
+- QGIS を使ってデータを調べる
+
+作っていく中で何を考え、何を直したかは、[docs/アプリに使ったもの.md](docs/アプリに使ったもの.md) と、コミットの記録に書いてあります。

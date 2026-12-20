@@ -1,8 +1,10 @@
 ﻿# Supabase の接続文字列を、AWS の Parameter Store（暗号化）に入れる。本人が自分の PowerShell で1回だけ実行する。
 # パスワードは画面に出さずに聞き、記号が入っていても使えるように変換（パーセントエンコード）してから入れる。
 # 接続先：Supabase の共有プーラー（IPv4）、トランザクションモード（6543 番）。Lambda のような短い接続向け。
+# Supabase のプロジェクトの記号（ダッシュボードの URL の https://supabase.com/dashboard/project/<この部分>）
+param([Parameter(Mandatory = $true)][string]$ProjectRef)
 $ErrorActionPreference = "Stop"
-$ref = "<プロジェクトの記号>"
+$ref = $ProjectRef
 $poolerHost = "aws-1-ap-northeast-1.pooler.supabase.com"
 $aws = Join-Path $env:LOCALAPPDATA "Programs\Amazon\AWSCLIV2\aws.exe"
 if (-not (Test-Path $aws)) { $aws = "aws" }

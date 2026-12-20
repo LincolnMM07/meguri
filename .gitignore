@@ -10,3 +10,7 @@ web/public/data/cells/
 infra/cdk.out/
 cdk.context.json
 web/public/data/*.pmtiles
+# 聖地の調べもの：ファンのサイトの情報を含むので、手元だけに置く（許可を取っていないので配らない）
+ingest/research/
+docs/聖地の作品一覧.csv
+docs/聖地の候補_*.csv

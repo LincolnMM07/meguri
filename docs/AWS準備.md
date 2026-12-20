@@ -30,7 +30,7 @@ AWS アカウントの作成と、クレジットカード・パスワード・�
 ## このアカウントの形（2026-12-18 に確認）
 登録すると **「新しい AWS 体験」**（Sign up for AWS (new)）になりました。昔の手順とは違うところがあります。
 - ログインは **Google アカウント**（AWS Builder ID）。IAM のルートユーザーやアクセスキーは使わない
-- 中身は **プロジェクト**「New Project」（アカウント ID `<アカウントID>`、リージョン **東京 ap-northeast-1**）。管理画面は AWS 設定（https://settings.aws.com）
+- 中身は **プロジェクト**「New Project」（アカウント ID は12けたの番号、リージョン **東京 ap-northeast-1**）。管理画面は AWS 設定（https://settings.aws.com）
 - **IAM Identity Center は使えない**（この体験では対象外）。PC からは `aws login` でブラウザからログインする
 - IAM の「セキュリティ認証情報」ページは「高度な機能を有効にしてください」と出て使えない。高度な機能は有料プランが前提なので、**押さない**
 - Meguri で使うもの（Lambda、S3、CloudFront、Cognito、EventBridge、Step Functions、Systems Manager、CloudFormation、ECR、Budgets、Bedrock）は、すべて無料プランの対象（[対応サービス一覧](https://docs.aws.amazon.com/accounts/latest/reference/supported-services-sign-up-new.html)）。Lambda@Edge は使えない
@@ -47,7 +47,7 @@ AWS 設定 → 右上のプロフィール →「セキュリティとサイン�
 2. `aws login --profile meguri` を実行する
    - ブラウザが開くので、Google でログインして、プロジェクト「New Project」を選ぶ
    - リージョンを聞かれたら `ap-northeast-1`
-3. 確認：`aws sts get-caller-identity --profile meguri` で `<アカウントID>` が出れば完了
+3. 確認：`aws sts get-caller-identity --profile meguri` で、自分のアカウント ID（12けたの番号）が出れば完了
 4. ログインは **12時間** で切れる。切れたら `aws login --profile meguri` をもう一度。90日たつと、ブラウザでの許可からやり直し
 
 ここまで終わったら、Claude に「AWS の準備ができた」と伝えてください。**アクセスキーやパスワードは、Claude に送らないでください**（ブラウザでのログインだけで足ります）。
