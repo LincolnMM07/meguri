@@ -361,8 +361,12 @@ export function saveForm(f: HTMLFormElement) {
   const fd = new FormData(f);
   form.theme = String(fd.get("theme") ?? "");
   form.work = String(fd.get("work") ?? "").trim();
-  form.minutes = Number(fd.get("minutes"));
-  form.avoidCrowds = fd.get("avoidCrowds") === "on";
+  // 時間の欄は、入力できない場面（fieldset が無効）では FormData に入らない。その場合は今の値を残す（0分になるのを防ぐ）
+  const m = Number(fd.get("minutes"));
+  if (m > 0) form.minutes = m;
+  // 混雑の欄も、無効のときは今の値を残す
+  const cb = f.querySelector<HTMLInputElement>('input[name="avoidCrowds"]');
+  if (cb && !cb.disabled) form.avoidCrowds = cb.checked;
 }
 
 /** 道順は Google マップに任せる（外部リンクで渡すだけ） */
