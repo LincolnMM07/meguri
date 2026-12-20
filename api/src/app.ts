@@ -14,8 +14,13 @@ import seichiWorksJson from "../../ingest/data/seichi_works.json" with { type: "
 import { USER_SPOT, REPORT_REASONS, cleanName, hideByVotes } from "./userspots.js";
 import { shapeGeo, type GeoRow } from "./geocode.js";
 import { haversineM, WORK_TYPES, isTagTheme, isWorkTag, nearbyList, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace } from "./route.js";
+import { tableWalk, walkPairsFrom, type WalkPairs } from "./walk-table.js";
 
-export type Config = { checkinRadiusM: number };
+export type Config = {
+  checkinRadiusM: number;
+  /** 候補の id どうしの道のり（walk_pairs）を読む。テストでは表を使わない値に差し替える */
+  loadWalkPairs?: (ids: string[]) => Promise<WalkPairs>;
+};
 
 /** 作品名を比べやすくする（全角半角・大文字小文字・空白・記号の違いをなくす） */
 const normWork = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s・!！?？。、「」『』〈〉()（）~〜\-－\ufeff]/g, "");
@@ -55,6 +60,16 @@ const PACES: Pace[] = ["slow", "normal", "fast"];
 export function createApp(db: pg.Pool, config: Config) {
   const app = new Hono().basePath("/api");
   app.use("*", cors());
+
+  /** 候補の id だけに絞って walk_pairs を読む（表の全部は読まない）。読めなかったときは空にして、直線の目安で出す */
+  const loadWalkPairs = config.loadWalkPairs ?? (async (ids: string[]): Promise<WalkPairs> => {
+    if (ids.length === 0) return new Map();
+    const { rows } = await db.query(
+      `SELECT from_id, to_id, m FROM walk_pairs WHERE from_id = ANY($1::text[]) AND to_id = ANY($1::text[])`,
+      [ids],
+    );
+    return walkPairsFrom(rows.map((r) => ({ from: r.from_id, to: r.to_id, m: Number(r.m) })));
+  });
 
   app.get("/health", (c) => c.json({ ok: true }));
 
@@ -357,7 +372,9 @@ export function createApp(db: pg.Pool, config: Config) {
       )).rows.filter((r) => r.id !== startPlaceId).map(toCand);
       return c.json({ nearby: nearbyList(wide, req, 200) });
     }
-    const routes = planRoutes(cands, req);
+    // 歩く時間は、道のりの表（walk_pairs）を使う。表にない組と出発地点は、直線×1.3 の目安のまま（walk-table.ts）
+    const pairs = await loadWalkPairs(cands.map((x) => x.id)).catch((e) => { console.error(e); return new Map() as WalkPairs; });
+    const routes = planRoutes(cands, req, tableWalk(pairs, pace));
     // ルートに入らなかった名所を「＋追加」で選べるように、テーマに合う近くの名所（出発地点から近い順）
     const nearby = routes.length ? nearbyList(cands, req) : [];
     const suggest = routes.length === 0 && (tag || theme.kinds) ? await suggestNear() : [];

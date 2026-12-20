@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { haversineM, nearbyList, parseTheme, planRoutes, tagsOf, straightLineWalk, type Candidate } from "./route.js";
+import { tableWalk } from "./walk-table.js";
 
 test("事実からテーマを決める（時代・国宝・霊場・阿弥陀）", () => {
   assert.deepEqual(tagsOf({ founded: 798, heritage: ["Q1139795"], partOf: ["西国三十三箇所"], deity: ["千手観音"] }), ["era_heian", "kokuho", "reijo"]);
@@ -126,4 +127,30 @@ test("始めの名所が古くないときは「古い順」と言わない", ()
   // Q5（1490年）から始めると、ほかの名所（778年など）のほうが古い
   const routes = planRoutes(cands, { start: { lat: 35.0270, lon: 135.7982 }, minutes: 360, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: false, first: "Q5" });
   for (const r of routes) assert.equal(r.chronological, false);
+});
+
+test("表の道のりを使うと、歩く時間が道のりに合わせて変わる。表にない組は直線のまま", () => {
+  const req = { start, minutes: 600, pace: "normal" as const, kinds: null, historyBoost: false, avoidCrowds: false };
+  const a = c("A1", 35.0037, 135.7785), b = c("B1", 35.0055, 135.7805);
+  // 表の道のりが直線の2倍なら、歩く時間も2倍になる（速さは normal の 4km/h）
+  const pairs = new Map([["A1|B1", 4000]]);
+  const w = tableWalk(pairs, "normal");
+  assert.equal(w(a, b).meters, 4000);
+  assert.ok(Math.abs(w(a, b).minutes - 60) < 1e-9);
+  // 向きが逆の組も見る
+  assert.equal(w(b, a).meters, 4000);
+  // 表にない組（直線×1.3 のまま）
+  const straight = straightLineWalk("normal");
+  assert.deepEqual(w(a, c("Z", 35.02, 135.80)), straight(a, c("Z", 35.02, 135.80)));
+  // 出発地点（id がない）は直線のまま
+  assert.deepEqual(w(start, b), straight(start, b));
+  // 歩く時間は planRoutes にも効く：表で道のりを長くすると、同じ名所でも歩く時間が増える
+  const fast = planRoutes(cands, req, straightLineWalk("normal"));
+  const slowPairs = new Map<string, number>();
+  for (const x of cands) for (const y of cands) slowPairs.set(`${x.id}|${y.id}`, 20000);
+  const slow = planRoutes(cands, req, tableWalk(slowPairs, "normal"));
+  assert.ok(slow[0].walkMin > fast[0].walkMin, `${slow[0].walkMin} ${fast[0].walkMin}`);
+  // 最初の区間は出発地点からなので直線のまま。名所どうしの区間は表の道のり
+  assert.ok(slow[0].legs.length >= 2);
+  for (const l of slow[0].legs.slice(1)) assert.equal(l.distanceM, 20000);
 });
