@@ -87,7 +87,9 @@ function poolFor(cands: Candidate[], req: RouteRequest, variant: Variant): Candi
   return req.avoidCrowds ? known.slice(Math.floor(known.length / 2)).concat(quiet.slice(0, Math.floor(known.length / 2))) : known;
 }
 
-export const stayFactorOf = (pace: Pace, variant: Variant) => STAY_FACTOR[pace] * (variant === "relaxed" ? 1.5 : 1);
+/** ゆったりコースの滞在は、ゆったりの倍率だけを使う（歩くペースの倍率と重ねると、1か所で時間を使い切るため） */
+const RELAXED_STAY = 1.5;
+export const stayFactorOf = (pace: Pace, variant: Variant) => (variant === "relaxed" ? RELAXED_STAY : STAY_FACTOR[pace]);
 export const stayMinOf = (kind: Kind, factor: number) => Math.round(STAY_MIN[kind] * factor);
 
 /** 1つの案を作る。exclude の名所は使わない（穴場で、王道と同じ名所を使わないため） */
