@@ -19,7 +19,11 @@ export type Leg = { from: string; to: string; walkMin: number; distanceM: number
 export type Route = {
   variant: "classic" | "hidden" | "relaxed"; stops: Stop[]; legs: Leg[]; walkMin: number; totalMin: number;
   chronological: boolean; title: { ja: string; en: string }; story: { ja: string; en: string };
+  /** ゆったりコースの休憩（分）と、滞在時間の倍率（「＋追加」で時間を計算し直すときに使う） */
+  breakMin: number; stayFactor: number;
 };
+/** ルートに入らなかった近くの名所（出発地点から近い順）。known＝そのあたりでよく知られている半分 */
+export type Nearby = { id: string; name_ja: string; name_en: string | null; kind: string; lat: number; lon: number; distanceM: number; known: boolean; stayMin: number };
 export type Bilingual = { ja: string; en: string };
 /** 道に沿った歩く道順：線と、区間ごとの道のりのメートル */
 export type Walk = { path: [number, number][]; legs: number[]; error?: string };
@@ -66,6 +70,7 @@ export const geocode = (q: string) =>
 export const planRoutes = (body: { lat: number; lon: number; minutes: number; pace: string; theme: string; work?: string; avoidCrowds: boolean; startPlaceId?: string | null; startAt?: "spot"; firstPlaceId?: string | null }) =>
   post<{
     routes: Route[]; notice: Bilingual | null; estimate: Bilingual | null; outOfArea?: { nearestKm: number }; error?: string;
+    nearby?: Nearby[];
     /** 歩ける範囲にないときの、近い順の場所 */
     suggest?: Suggest[];
     /** 作品の場所から始めるために、出発地点を変えたとき */

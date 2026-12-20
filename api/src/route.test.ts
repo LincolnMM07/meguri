@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { haversineM, parseTheme, planRoutes, tagsOf, twoOpt, straightLineWalk, type Candidate } from "./route.js";
+import { haversineM, nearbyList, parseTheme, planRoutes, tagsOf, straightLineWalk, type Candidate } from "./route.js";
 
 test("事実からテーマを決める（時代・国宝・霊場・阿弥陀）", () => {
   assert.deepEqual(tagsOf({ founded: 798, heritage: ["Q1139795"], partOf: ["西国三十三箇所"], deity: ["千手観音"] }), ["era_heian", "kokuho", "reijo"]);
@@ -62,11 +62,33 @@ test("時間が短いと、スポットは少なくなる", () => {
   assert.ok(short[0].stops.length < long[0].stops.length);
 });
 
-test("2-opt で順番を整えると、歩く時間は長くならない", () => {
+test("近い順にめぐる：次の名所は、まだ行っていない中でいちばん近い所", () => {
   const walk = straightLineWalk("normal");
-  const bad = [cands[4], cands[0], cands[3], cands[1]];
-  const len = (o: Candidate[]) => o.reduce((acc, x, i) => acc + walk(i ? o[i - 1] : start, x).minutes, 0);
-  assert.ok(len(twoOpt(start, bad, walk)) <= len(bad));
+  const routes = planRoutes(cands, { start, minutes: 600, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: false });
+  for (const r of routes) {
+    const ids = new Set(r.stops.map((s) => s.id));
+    let here: { lat: number; lon: number } = start;
+    for (const s of r.stops) {
+      const nearest = cands.filter((x) => ids.has(x.id)).sort((a, b) => walk(here, a).minutes - walk(here, b).minutes)[0];
+      assert.equal(s.id, nearest.id, `${r.variant}`);
+      ids.delete(s.id); here = s;
+    }
+  }
+});
+
+test("王道はよく知られている半分、穴場は残りの半分から選ぶ", () => {
+  const routes = planRoutes(cands, { start, minutes: 600, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: false });
+  const known = new Set(["Q1", "Q5", "Q2", "Q4"]); // 人気 80・70・60・50
+  assert.ok(routes[0].stops.every((s) => known.has(s.id)));
+  assert.ok(routes[1].stops.every((s) => !known.has(s.id)));
+});
+
+test("近くの名所の一覧は、出発地点から近い順で、よく知られている印が付く", () => {
+  const list = nearbyList(cands, { start, minutes: 180, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: false });
+  assert.equal(list[0].id, "Q2");
+  for (let i = 1; i < list.length; i++) assert.ok(list[i - 1].distanceM <= list[i].distanceM);
+  assert.equal(list.find((x) => x.id === "Q1")?.known, true);
+  assert.equal(list.find((x) => x.id === "Q7")?.known, false);
 });
 
 test("テーマの言葉から種類を読み取る（AIなし）", () => {

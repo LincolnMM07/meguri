@@ -151,3 +151,12 @@ fieldset.step:disabled { opacity: .4; }
 fieldset.step:disabled .chip, fieldset.step:disabled input, fieldset.step:disabled select { cursor: not-allowed; }
 .step-lock { font-size: 12px; color: #8a6d3b; margin: 0 0 4px; }
 .make-note { margin: 4px 0 0; text-align: center; }
+
+/* ルートの下の「近くのほかの名所」（＋追加でルートに入れられる） */
+.nearby { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+.nearby h4 { font-size: 14px; margin: 4px 0; }
+.nearby ul { list-style: none; padding: 0; margin: 6px 0; }
+.nearby li { display: flex; gap: 6px; align-items: center; margin: 0 0 4px; }
+.nearby li .nb-name { flex: 1; min-width: 0; }
+.nearby .add-stop { flex: none; padding: 6px 10px; font-size: 13px; }
+.nearby .badge { color: #b8860b; font-weight: 600; }

@@ -1,11 +1,11 @@
 /**
  * ルート3案の計算（AIは使わない）。
  *
- * 「時間内に、点数の合計が一番大きくなるようにスポットを選んで回る」問題（オリエンテーリング問題）を、
- * 簡単な方法で解く：
- *   1. 「点数 ÷ 増える時間」が一番よいスポットを、一番よい位置に差し込む。時間がなくなるまで繰り返す
- *   2. 2-opt（2か所の間の順番を逆にして、歩く時間が短くなれば採用）で順番を整える
- *   3. 全部のスポットに建てられた年があり、時代順に回っても時間が大きく増えないなら、時代順にする（物語のある順番）
+ * 使う人が「なぜこの順番か」を分かるように、決め方を簡単にしている：
+ *   1. テーマに合う名所を、よく知られている順（人気＝Wikipedia で読まれた回数）に並べ、上の半分と下の半分に分ける
+ *      王道＝上の半分／穴場＝下の半分（王道と同じ名所は使わない）／ゆったり＝王道と同じ名所を、長めの滞在でめぐる
+ *   2. めぐる順は「今いる所から、いちばん近い名所へ」。時間に収まらないときは、次に近い名所を見る
+ *   3. ルートに入らなかった近くの名所は、画面の下に近い順で出し、使う人が「＋追加」で入れられる（nearbyList）
  *
  * 歩く時間は、今は「直線距離 × 1.3 ÷ 歩く速さ」の目安。WalkTime を差し替えれば、
  * OpenRouteService や pgRouting の本物の歩く時間に替えられる。
@@ -32,6 +32,8 @@ export type Leg = { from: string; to: string; walkMin: number; distanceM: number
 export type Route = {
   variant: Variant; stops: Stop[]; legs: Leg[];
   walkMin: number; totalMin: number; chronological: boolean;
+  breakMin: number;    // ゆったりコースの休憩（分）。「＋追加」で時間を計算し直すときに使う
+  stayFactor: number;  // 滞在時間の倍率（歩く速さ・ゆったり）。「＋追加」した名所の滞在時間に使う
   title: { ja: string; en: string }; story: { ja: string; en: string };
   estimate: true; // 歩く時間は目安
 };
@@ -56,71 +58,56 @@ export function straightLineWalk(pace: Pace): WalkTime {
   };
 }
 
-function scoreOf(c: Candidate, req: RouteRequest, variant: Variant, maxPop: number): number {
-  const fit = req.kinds && !req.kinds.includes(c.kind) ? 0.15 : 1;
-  const pop = maxPop > 0 ? Math.log1p(c.popularity) / Math.log1p(maxPop) : 0;
-  const history = req.historyBoost ? (c.founded != null || c.heritage ? 1 : 0.3) : 1;
-  let base: number;
-  if (variant === "hidden") base = 0.35 + 0.65 * (1 - pop);
-  else if (req.avoidCrowds) base = 0.6 + 0.2 * pop;
-  else base = 0.3 + 0.7 * pop;
-  return fit * history * base;
+/** テーマに合う名所（種類・事実のタグ）。「歴史」のテーマでは、年か文化財の事実があるものを使う（3か所以上あるとき） */
+export function themePool(cands: Candidate[], req: RouteRequest): Candidate[] {
+  const base = cands.filter((c) => (!req.kinds || req.kinds.includes(c.kind)) && (!req.tag || (c.tags ?? []).includes(req.tag)));
+  if (!req.historyBoost) return base;
+  const hist = base.filter((c) => c.founded != null || c.heritage);
+  return hist.length >= 3 ? hist : base;
 }
 
-function pathTime(start: LatLon, order: Candidate[], walk: WalkTime, stay: (c: Candidate) => number) {
-  let t = 0, prev: LatLon = start;
-  for (const c of order) { t += walk(prev, c).minutes + stay(c); prev = c; }
-  return t;
+/** よく知られている順に並べて、上の半分（known）と下の半分（quiet）に分ける。同じ人気なら ID の順（毎回同じ結果にする） */
+export function splitByFame(pool: Candidate[]) {
+  const sorted = [...pool].sort((a, b) => b.popularity - a.popularity || a.id.localeCompare(b.id));
+  const half = Math.ceil(sorted.length / 2);
+  return { known: sorted.slice(0, half), quiet: sorted.slice(half), knownIds: new Set(sorted.slice(0, half).map((c) => c.id)) };
 }
 
-/** 1つの案を作る */
-export function buildRoute(cands: Candidate[], req: RouteRequest, variant: Variant, walk: WalkTime, penalty: Map<string, number> = new Map()): Route | null {
-  const stayFactor = STAY_FACTOR[req.pace] * (variant === "relaxed" ? 1.5 : 1);
-  const stay = (c: Candidate) => Math.round(STAY_MIN[c.kind] * stayFactor);
+/** 案ごとに使う名所。混雑を避けるときは、王道・ゆったりから、いちばん知られている 1/4 を外す */
+function poolFor(cands: Candidate[], req: RouteRequest, variant: Variant): Candidate[] {
+  const { known, quiet } = splitByFame(themePool(cands, req));
+  if (variant === "hidden") return quiet;
+  return req.avoidCrowds ? known.slice(Math.floor(known.length / 2)).concat(quiet.slice(0, Math.floor(known.length / 2))) : known;
+}
+
+export const stayFactorOf = (pace: Pace, variant: Variant) => STAY_FACTOR[pace] * (variant === "relaxed" ? 1.5 : 1);
+export const stayMinOf = (kind: Kind, factor: number) => Math.round(STAY_MIN[kind] * factor);
+
+/** 1つの案を作る。exclude の名所は使わない（穴場で、王道と同じ名所を使わないため） */
+export function buildRoute(cands: Candidate[], req: RouteRequest, variant: Variant, walk: WalkTime, exclude: Set<string> = new Set()): Route | null {
+  const stayFactor = stayFactorOf(req.pace, variant);
+  const stay = (c: Candidate) => stayMinOf(c.kind, stayFactor);
   // ゆったりコースは、途中で30分の休憩を取る前提で、使える時間を減らす
-  // 始めの名所が決まっているとき（地域で選んだとき）は、そこを必ず1番目にして、残りをそこから組む
+  const breakMin = variant === "relaxed" && req.minutes >= 150 ? 30 : 0;
+  // 始めの名所が決まっているとき（一覧から選んだとき）は、そこを必ず1番目にして、残りをそこから組む
   const firstC = req.first ? cands.find((c) => c.id === req.first) : undefined;
   const origin: LatLon = firstC ?? req.start;
-  const budget = req.minutes - (variant === "relaxed" && req.minutes >= 150 ? 30 : 0) - (firstC ? stay(firstC) + walk(req.start, firstC).minutes : 0);
-  const maxPop = Math.max(0, ...cands.map((c) => c.popularity));
-  const score = new Map(cands.map((c) => [c.id, scoreOf(c, req, variant, maxPop) * (penalty.get(c.id) ?? 1)]));
-  // 計算を軽くするため、点数の高い60件までに絞る
-  // テーマがあるときは、テーマに合うスポットだけを使う。足りなくても、関係のないスポットで埋めない
-  const base = cands.filter((c) => (!req.kinds || req.kinds.includes(c.kind)) && (!req.tag || (c.tags ?? []).includes(req.tag)));
-  const pool = [...base].filter((c) => c !== firstC && (score.get(c.id) ?? 0) > 0.05)
-    .sort((a, b) => (score.get(b.id)! - score.get(a.id)!)).slice(0, 60);
+  const budget = req.minutes - breakMin - (firstC ? stay(firstC) + walk(req.start, firstC).minutes : 0);
+  const left = poolFor(cands, req, variant).filter((c) => c !== firstC && !exclude.has(c.id));
 
-  let order: Candidate[] = [];
-  let total = 0;
-  for (let guard = 0; guard < 200; guard++) {
-    let best: { c: Candidate; pos: number; delta: number; ratio: number } | null = null;
-    for (const c of pool) {
-      if (order.includes(c)) continue;
-      for (let pos = 0; pos <= order.length; pos++) {
-        const prev: LatLon = pos === 0 ? origin : order[pos - 1];
-        const next = order[pos];
-        const delta = walk(prev, c).minutes + stay(c) + (next ? walk(c, next).minutes - walk(prev, next).minutes : 0);
-        if (total + delta > budget) continue;
-        const ratio = score.get(c.id)! / Math.max(delta, 1);
-        if (!best || ratio > best.ratio) best = { c, pos, delta, ratio };
-      }
-    }
-    if (!best) break;
-    order.splice(best.pos, 0, best.c);
-    order = twoOpt(origin, order, walk);
-    total = pathTime(origin, order, walk, stay);
+  // 近い順：今いる所から、いちばん近い名所へ行く。時間に収まらなければ、次に近い名所を見る
+  const order: Candidate[] = [];
+  let here: LatLon = origin, used = 0;
+  for (;;) {
+    left.sort((a, b) => walk(here, a).minutes - walk(here, b).minutes);
+    const i = left.findIndex((c) => used + walk(here, c).minutes + stay(c) <= budget);
+    if (i < 0) break;
+    const [c] = left.splice(i, 1);
+    used += walk(here, c).minutes + stay(c);
+    order.push(c);
+    here = c;
   }
   if (order.length === 0 && !firstC) return null;
-
-  // 物語のある順番：時代順にしても時間が15%以内しか増えず、時間内に収まるなら時代順にする
-  let chronological = false;
-  if (order.length >= 3 && order.every((c) => c.founded != null)) {
-    const chrono = [...order].sort((a, b) => a.founded! - b.founded!);
-    const t = pathTime(origin, chrono, walk, stay);
-    // 始めの名所が決まっているときは、それがいちばん古いときだけ「古い順」と言える
-    const firstOk = !firstC || (firstC.founded != null && firstC.founded <= chrono[0].founded!);
-    if (firstOk && t <= budget && t <= total * 1.15) { order = chrono; total = t; chronological = true; }
-  }
 
   const stops: Stop[] = [];
   const legs: Leg[] = [];
@@ -133,25 +120,21 @@ export function buildRoute(cands: Candidate[], req: RouteRequest, variant: Varia
     clock += stay(c);
     prev = c;
   }
-  const totalMin = Math.round(clock + (variant === "relaxed" && req.minutes >= 150 ? 30 : 0));
-  return { variant, stops, legs, walkMin: Math.round(walkMin), totalMin, chronological, estimate: true, ...texts(variant, stops, totalMin, chronological, req.minutes >= 150) };
+  const totalMin = Math.round(clock + breakMin);
+  return { variant, stops, legs, walkMin: Math.round(walkMin), totalMin, breakMin, stayFactor, chronological: false, estimate: true, ...texts(variant, stops, totalMin, false, breakMin > 0) };
 }
 
-/** 2-opt：区間の順番を逆にして、時間が短くなれば採用する（終点は自由） */
-export function twoOpt(start: LatLon, order: Candidate[], walk: WalkTime): Candidate[] {
-  const len = (o: Candidate[]) => { let t = 0, p: LatLon = start; for (const c of o) { t += walk(p, c).minutes; p = c; } return t; };
-  let best = [...order], bestLen = len(best), improved = true;
-  while (improved) {
-    improved = false;
-    for (let i = 0; i < best.length - 1; i++) {
-      for (let k = i + 1; k < best.length; k++) {
-        const cand = [...best.slice(0, i), ...best.slice(i, k + 1).reverse(), ...best.slice(k + 1)];
-        const l = len(cand);
-        if (l < bestLen - 1e-9) { best = cand; bestLen = l; improved = true; }
-      }
-    }
-  }
-  return best;
+/**
+ * ルートに入らなかった名所を「＋追加」で選べるように、テーマに合う近くの名所を、出発地点から近い順に出す。
+ * known＝そのあたりで、よく知られている半分に入るもの（画面で印を付ける）
+ */
+export function nearbyList(cands: Candidate[], req: RouteRequest, limit = 40) {
+  const pool = themePool(cands, req);
+  const { knownIds } = splitByFame(pool);
+  return pool
+    .map((c) => ({ c, m: haversineM(req.start, c) }))
+    .sort((a, b) => a.m - b.m).slice(0, limit)
+    .map(({ c, m }) => ({ id: c.id, name_ja: c.name_ja, name_en: c.name_en, kind: c.kind, lat: c.lat, lon: c.lon, distanceM: Math.round(m), known: knownIds.has(c.id), stayMin: stayMinOf(c.kind, STAY_FACTOR[req.pace]) }));
 }
 
 /** コース名と物語（① 土台：型にはめた文。AIの物語は後から差し替える） */
@@ -174,13 +157,12 @@ function texts(variant: Variant, stops: Stop[], totalMin: number, chronological:
   return { title, story: { ja: ja.join(""), en: en.join(" ") } };
 }
 
-/** 3案を作る。案どうしが同じにならないよう、前の案で使ったスポットの点数を下げる */
+/** 3案を作る */
 export function planRoutes(cands: Candidate[], req: RouteRequest, walk: WalkTime = straightLineWalk(req.pace)): Route[] {
   const classic = buildRoute(cands, req, "classic", walk);
-  const usedPenalty = (r: Route | null, factor: number) => new Map((r?.stops ?? []).map((s) => [s.id, factor]));
-  const hidden = buildRoute(cands, req, "hidden", walk, usedPenalty(classic, 0));
-  const relaxedPenalty = new Map([...usedPenalty(classic, 0.6), ...usedPenalty(hidden, 0.8)]);
-  const relaxed = buildRoute(cands, req, "relaxed", walk, relaxedPenalty);
+  // 穴場は、王道と同じ名所を使わない（始めの名所は除く）
+  const hidden = buildRoute(cands, req, "hidden", walk, new Set((classic?.stops ?? []).map((s) => s.id).filter((id) => id !== req.first)));
+  const relaxed = buildRoute(cands, req, "relaxed", walk);
   return [classic, hidden, relaxed].filter((r): r is Route => r !== null);
 }
 

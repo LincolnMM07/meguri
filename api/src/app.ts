@@ -12,7 +12,7 @@ import { coveredNames } from "../../ingest/src/area.js";
 import worksJson from "../../ingest/data/works.json" with { type: "json" };
 import seichiWorksJson from "../../ingest/data/seichi_works.json" with { type: "json" };
 import { USER_SPOT, REPORT_REASONS, cleanName, hideByVotes } from "./userspots.js";
-import { haversineM, WORK_TYPES, isTagTheme, isWorkTag, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace } from "./route.js";
+import { haversineM, WORK_TYPES, isTagTheme, isWorkTag, nearbyList, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace } from "./route.js";
 
 export type Config = { checkinRadiusM: number };
 
@@ -302,10 +302,13 @@ export function createApp(db: pg.Pool, config: Config) {
       });
     }
 
-    const routes = planRoutes(cands, { start: { lat, lon }, minutes, pace, kinds: workKeys ? null : theme.kinds, tag: workKeys ? WORK_SEARCH_TAG : tag, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds), first: startUsed?.id ?? firstReq });
+    const req = { start: { lat, lon }, minutes, pace, kinds: workKeys ? null : theme.kinds, tag: workKeys ? WORK_SEARCH_TAG : tag, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds), first: startUsed?.id ?? firstReq };
+    const routes = planRoutes(cands, req);
+    // ルートに入らなかった名所を「＋追加」で選べるように、テーマに合う近くの名所（出発地点から近い順）
+    const nearby = routes.length ? nearbyList(cands, req) : [];
     const suggest = routes.length === 0 && (tag || theme.kinds) ? await suggestNear() : [];
     return c.json({
-      routes, suggest, startUsed,
+      routes, suggest, startUsed, nearby,
       notice: workMoved && startUsed && routes.length
         ? { ja: `出発地点の近くに「${workText}」の場所がないので、いちばん近い「${startUsed.name_ja}」から始めます。`, en: `No places for "${workText}" near your start, so the route starts at ${startUsed.name_en ?? startUsed.name_ja}, the nearest one.` }
         : workKeys && routes.length
