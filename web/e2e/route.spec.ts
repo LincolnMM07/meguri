@@ -86,6 +86,46 @@ test.describe("ルートの作り方（地名→②→③→ルート）", () =>
     await expect(page.locator("#sec-nearby")).toContainText(NAMES.wideFirst);
   });
 
+  test("「ルートを作る」が押せないときは、理由がボタンのすぐ上に出て、①②を決めると消える", async ({ page }) => {
+    await openApp(page);
+    await page.locator('.tab[data-tab="route"]').click();
+    const why = page.locator("#make-why");
+    const make = page.locator("#route-form button[type=submit]");
+    await expect(make).toBeDisabled();
+    await expect(why).toBeVisible();
+    await expect(why).toContainText("①");
+    await page.locator("#geo-q").fill("沖縄");
+    await page.locator("#geo-btn").click();
+    await page.locator("#geo-results .geo-hit").first().click();
+    await expect(why).toContainText("②");
+    await page.locator("#step-what").getByRole("button", { name: "人気の場所", exact: true }).click();
+    // ③ は、はじめから3時間が選ばれているので、②まで決めれば押せる
+    await expect(page.locator("#step-time").getByRole("button", { name: "3時間", exact: true })).toHaveClass(/\bon\b/);
+    await expect(why).toBeHidden();
+    await expect(make).toBeEnabled();
+  });
+
+  test("歩くペースは、ボタンを押したときだけ変わる（矢印キーやほかの操作では変わらない）", async ({ page }) => {
+    await openApp(page);
+    await page.locator('.tab[data-tab="route"]').click();
+    await page.locator("#geo-q").fill("沖縄");
+    await page.locator("#geo-btn").click();
+    await page.locator("#geo-results .geo-hit").first().click();
+    await page.locator("#step-what").getByRole("button", { name: "人気の場所", exact: true }).click();
+    const summary = page.locator("#step-time details.more > summary");
+    await summary.click();
+    await expect(summary).toContainText("普通");
+    // ペースのボタンに移って、矢印キー・Tab を押しても、ペースは変わらない
+    await page.locator("#step-time").getByRole("button", { name: "普通", exact: true }).focus();
+    for (const key of ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Tab"]) await page.keyboard.press(key);
+    await page.locator("#step-time").getByRole("button", { name: "2時間", exact: true }).click();
+    await expect(page.locator("#step-time details.more > summary")).toContainText("普通");
+    // ボタンを押したときは変わり、見出しにすぐ出る
+    await page.locator("#step-time details.more > summary").click();
+    await page.locator("#step-time").getByRole("button", { name: "ゆっくり", exact: true }).click();
+    await expect(page.locator("#step-time details.more > summary")).toContainText("ゆっくり");
+  });
+
   test("上の名所の検索欄は、8件のあとに「もっと見る」で残りを出す", async ({ page }) => {
     await openApp(page);
     await page.locator("#search").fill("沖縄");

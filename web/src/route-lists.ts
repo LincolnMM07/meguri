@@ -71,7 +71,7 @@ export function foodNearHtml(r: api.Route): string {
     const name = lang === "en" ? x.name_en ?? x.name : x.name;
     return `
     <li><span class="nb-name"><button class="stop" data-id="${esc(x.id)}" type="button"><b>${x.kind === "cafe" ? "☕" : "🍽"} ${esc(name)}</b>
-      <small>${esc(t(x.kind === "cafe" ? "foodCafe" : "foodRestaurant"))}${cu ? ` ・ ${esc(cu)}` : ""} ・ ${esc(t(focus ? "foodFromStop" : "stopsNearDist"))} ${x.m}m</small></button>
+      <small>${esc(t(x.kind === "cafe" ? "foodCafe" : "foodRestaurant"))}${cu ? `${dot()}${esc(cu)}` : ""}${dot()}${esc(t(focus ? "foodFromStop" : "stopsNearDist"))} ${x.m}m</small></button>
       <a class="food-more" href="${esc(shopLink(x))}" target="_blank" rel="noopener">${esc(t("foodMore"))} ↗</a></span>
       <button class="btn add-stop add-food" data-id="${esc(x.id)}" type="button">${esc(t("addStop"))}</button></li>`;
   }).join("")}</ul>` : `<p class="muted small">${esc(t("foodNone"))}</p>`}
@@ -99,6 +99,9 @@ export function jumpBarHtml(r: api.Route): string {
   return `<div class="jump-bar"><p>⬇ ${esc(t("jumpTitle"))}</p><div class="jump-list">${items.join("")}</div></div>`;
 }
 
+/** 一覧の小さな字の区切り（英語の中に「・」を出さない） */
+const dot = () => (getLang() === "en" ? " · " : " ・ ");
+
 /** ルートの下に出す、まだ入っていない近くの名所（近い順に12か所まで） */
 export function nearbyHtml(r: api.Route): string {
   const inRoute = new Set(r.stops.map((s) => s.id));
@@ -121,7 +124,7 @@ export function nearbyHtml(r: api.Route): string {
     ${focus ? `<button class="link" id="near-all" type="button">${esc(t("nearbyAll"))}</button>` : ""}
     <p class="muted small">${esc(t("nearbyHint"))}</p><ul>${list.map((n) => `
     <li><button class="stop nb-name" data-id="${n.id}" type="button"><b>${esc(nameOf(n))}</b>
-      <small>${esc(t(`kind_${n.kind}` as Key))} ・ ${esc(t(focus ? "foodFromStop" : "fromStartM"))} ${dist(n.distanceM)}${n.known ? ` ・ <span class="badge">★ ${esc(t("knownBadge"))}</span>` : ""}</small>
+      <small>${esc(t(`kind_${n.kind}` as Key))}${dot()}${esc(t(focus ? "foodFromStop" : "fromStartM"))} ${dist(n.distanceM)}${n.known ? `${dot()}<span class="badge">★ ${esc(t("knownBadge"))}</span>` : ""}</small>
       <span class="see-more">${esc(t("seeDetail"))} ›</span></button>
       <button class="btn add-stop" data-id="${n.id}" type="button">${esc(t("addStop"))}</button></li>`).join("")}</ul>
     ${!list.length ? `<p class="muted small">${esc(t("nearbyNoneInReach"))}</p>` : ""}${moreBtn}</div>`;

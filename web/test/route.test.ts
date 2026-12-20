@@ -3,7 +3,7 @@ import "./setup";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type * as api from "../src/api";
-import { composeHits, fmtMin, insertPos, mergeNearby, retime, storyOf, walkM } from "../src/route-calc";
+import { composeHits, fmtMin, insertPos, mergeNearby, overNote, retime, storyOf, walkM } from "../src/route-calc";
 
 // 京都駅のあたり（東へ約 1km ずつ並べた名所）
 const start = { lat: 34.985, lon: 135.758 };
@@ -89,6 +89,17 @@ test("＋追加・✕ 外すでも、変わらない区間は前の道のり（�
   // 名所どうしは、逆向きに歩いても同じ道のりを使う（C → B）
   const back = retime(full, [full.stops[0], full.stops[2], full.stops[1]], start, "normal");
   assert.equal(back.legs[2].distanceM, 3000);
+});
+
+test("選んだ時間より長いときの一言：長い分をすべて道のりのせいにはしない", () => {
+  assert.equal(overNote(0, 5), null);
+  assert.equal(overNote(-3, 0), null);
+  // 道のりで短くなったのに、作るときの1割の余裕で長い：道のりの話はしない
+  assert.equal(overNote(7, -2)!.ja, "選んだ時間より約7分長いルートです。");
+  assert.ok(!overNote(7, 0)!.en.includes("roads"));
+  // 道のりで長くなったときは、その分を分けて書く
+  assert.equal(overNote(10, 3)!.ja, "選んだ時間より約10分長いルートです（実際の道のりで計算すると、目安より約3分長くなりました）。");
+  assert.match(overNote(10, 3)!.en, /about 10 min longer.*about 3 min more/);
 });
 
 test("説明文：1か所と、何か所かのとき", () => {

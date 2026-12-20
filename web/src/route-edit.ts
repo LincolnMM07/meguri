@@ -4,7 +4,7 @@ import * as api from "./api";
 import { getLang } from "./i18n";
 import { isFood } from "./food";
 import { map } from "./map";
-import { fmtMin, insertPos, retime, timeLabel, walkM } from "./route-calc";
+import { fmtMin, insertPos, overNote, retime, timeLabel, walkM } from "./route-calc";
 import { form, state } from "./state";
 import { ROUTE_COLOR, nameOf } from "./util";
 import { renderRoute } from "./route-view";
@@ -75,8 +75,8 @@ export async function loadWalk(r: api.Route, coords: [number, number][]) {
     r.totalMin += shift;
     const after = dur(r.totalMin);
     r.story = { ja: r.story.ja.replace(before.ja, after.ja), en: r.story.en.replace(before.en, after.en) };
-    const over = r.totalMin - form.minutes;
-    if (over > 0) r.story = { ja: `${r.story.ja}実際の道のりで計算すると、選んだ時間より約${over}分長くなります。`, en: `${r.story.en} On actual roads it takes about ${over} min longer than the time you chose.` };
+    const note = overNote(r.totalMin - form.minutes, shift);
+    if (note) r.story = { ja: `${r.story.ja}${note.ja}`, en: `${r.story.en} ${note.en}` };
     realWalk.set(r, w.path);
     if (state.routes[state.activeRoute] === r) { drawRoute(); renderRoute(); }
   } catch { /* 取れなければ、直線の目安のまま */ }

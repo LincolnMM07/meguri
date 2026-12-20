@@ -109,7 +109,7 @@ const dict = {
   makeRouteNote: { ja: "王道・穴場・ゆったりの3つの案が出ます", en: "You get three plans: Classic, Hidden gems and Relaxed" },
   makeRouteNoteNation: { ja: "②に合う場所を、全国から人気の順に出します。押すと、そこから始まるルートを作ります", en: "Shows places that match ② across Japan, most popular first. Tap one to start a route there" },
   making: { ja: "作っています…", en: "Planning…" },
-  minutes: { ja: "分", en: "min" },
+  minutes: { ja: "分", en: " min" },
   walk: { ja: "徒歩", en: "walk" },
   arrive: { ja: "到着の目安", en: "arrive" },
   stay: { ja: "滞在", en: "stay" },

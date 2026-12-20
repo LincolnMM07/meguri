@@ -60,8 +60,9 @@ AWS 設定 → 右上のプロフィール →「セキュリティとサイン�
 - 本番 DB に向けてコマンドを流すとき：`powershell -ExecutionPolicy Bypass -File scripts\with-prod-db.ps1 npm run load --workspace=ingest`
 - 2026-12-19：京都府全体（604か所）を本番に入れて公開した。入れ込みは4秒、公開は約1分半
 - 公開のしかた（PowerShell から `npm run cdk:deploy -- ...` を呼ぶと、後ろの指示が正しく渡らないことがあった）：
-  `npm run build -w web` のあと、`infra` フォルダで `npx cdk deploy --profile meguri --require-approval never -c budgetEmail=<予算の通知先のメール>`
-  - **`-c budgetEmail=...` を必ず付ける**。予算のアラート（meguri-monthly）は、メールを渡したときだけ作られる。付けずに公開すると、予算が消える（2026-12-21 に `cdk diff` で見つけた）
+  `MEGURI_BUDGET_EMAIL=<予算の通知先のメール> bash scripts/deploy.sh --deploy`（`--deploy` なしなら、本番との差を見るだけ）。
+  手で出すときは、`npm run build -w web` のあと、`infra` フォルダで `npx cdk deploy --profile meguri --require-approval never -c budgetEmail=<予算の通知先のメール>`
+  - **`-c budgetEmail=...` を必ず付ける**。予算のアラート（meguri-monthly）は、メールを渡したときだけ作られる。付けずに公開すると、予算が消える（2026-12-21 に `cdk diff` で見つけた）。今は、付けないと `cdk` が止まる（予算なしで試すときだけ `-c allowNoBudget=true`）
   - メールはコードに書かない（公開するリポジトリに載せないため）。通知先は `aws budgets describe-subscribers-for-notification` で確かめられる
   - 公開の前に、同じ指示で `npx cdk diff` を流し、予算に `destroy` が出ていないことを確かめる
 - **Supabase の無料プランは、7日間アクセスがないと一時停止する**。面接の前に一度開いておく

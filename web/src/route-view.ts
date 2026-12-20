@@ -62,7 +62,9 @@ export function renderRoute() {
   const lang = getLang();
   const r = state.routes[state.activeRoute];
   const done = state.routes.length > 0;
-  const summary = `${form.work ? `「${form.work}」` : themeLabel(form.theme)}・${timeLabel(form.minutes)}・${areaLabel()}・${t("pace")}：${t(`pace_${form.pace}` as Key)}`;
+  // 区切りの記号は、言葉に合わせる（英語の中に「・」「：」を出さない）
+  const sep = lang === "en" ? " · " : "・", colon = lang === "en" ? ": " : "：";
+  const summary = `${form.work ? (lang === "en" ? `"${form.work}"` : `「${form.work}」`) : themeLabel(form.theme)}${sep}${timeLabel(form.minutes)}${sep}${areaLabel()}${sep}${t("pace")}${colon}${t(`pace_${form.pace}` as Key)}`;
   const moreSelected = !QUICK_THEMES.some((x) => x.value === form.theme);
   const ok = stepOk();
   const canMake = ok.where && ok.what && ok.time;
@@ -106,14 +108,14 @@ export function renderRoute() {
       <p class="step-lock" id="lock-time" ${ok.where && ok.what ? "hidden" : ""}>${esc(t(ok.where ? "lock_what" : "lock_where"))}</p>
       <input type="hidden" name="minutes" value="${form.minutes}"/>
       <div class="chips">${TIME_CHOICES.map((m) => `<button type="button" class="chip ${chosen.time && m === form.minutes ? "on" : ""}" data-min="${m}">${esc(timeLabel(m))}</button>`).join("")}</div>
-      <details class="more"><summary>${esc(t("detailSettings"))}：${esc(t(`pace_${form.pace}` as Key))}</summary>
+      <details class="more"><summary>${esc(t("detailSettings"))}${colon}${esc(t(`pace_${form.pace}` as Key))}</summary>
         <p class="small">${esc(t("pace"))}</p>
         <div class="chips pace-chips">${["slow", "normal", "fast"].map((p) =>
           `<button type="button" class="chip ${p === form.pace ? "on" : ""}" data-pace="${p}" aria-pressed="${p === form.pace}">${esc(t(`pace_${p}` as Key))}</button>`).join("")}</div>
         <label class="check"><input type="checkbox" name="avoidCrowds" ${form.avoidCrowds ? "checked" : ""}/> ${esc(t("avoidCrowds"))}</label>
       </details>
       </fieldset>
-      <p class="muted small make-why" id="make-why" ${canMake ? "hidden" : ""}>${esc(t(!ok.where ? "lock_where" : !ok.what ? "lock_what" : "lock_time"))}</p>
+      <p class="make-why" id="make-why" role="status" ${canMake ? "hidden" : ""}>⚠&nbsp;${esc(t(!ok.where ? "lock_where" : !ok.what ? "lock_what" : "lock_time"))}</p>
       <button class="btn primary wide" type="submit" ${canMake ? "" : "disabled"}>${esc(t("makeRoute"))}</button>
       <p class="muted small make-note">${esc(t(state.area === "nation" && !form.work ? "makeRouteNoteNation" : "makeRouteNote"))}</p>
     </form>
@@ -122,16 +124,16 @@ export function renderRoute() {
     ${state.suggest.length ? `<div class="suggest">${state.suggestTitle ? `<p class="muted small">${esc(state.suggestTitle[lang])}</p>` : ""}${state.suggest.map((x, i) => `<button class="geo-hit sug" type="button" data-i="${i}"><b>📍 ${esc(lang === "en" ? x.name_en ?? x.name_ja : x.name_ja)}</b><small>${esc(x.km != null ? `${t("suggestFrom")} ${x.km}km` : t("suggestHere"))}</small></button>`).join("")}</div>` : ""}
     ${done ? `
       <button class="btn ghost wide" id="route-reset" type="button">↺ ${esc(t("resetRoute"))}</button>
-      <div class="route-tabs" id="route-result">${state.routes.map((x, i) => `<button class="route-tab ${i === state.activeRoute ? "active" : ""}" data-i="${i}" style="--c:${ROUTE_COLOR[x.variant]}" type="button">${esc(x.title[lang])}<small>${x.stops.length}${lang === "en" ? " stops" : "か所"}・${fmtMin(x.totalMin)}</small></button>`).join("")}</div>
+      <div class="route-tabs" id="route-result">${state.routes.map((x, i) => `<button class="route-tab ${i === state.activeRoute ? "active" : ""}" data-i="${i}" style="--c:${ROUTE_COLOR[x.variant]}" type="button">${esc(x.title[lang])}<small>${x.stops.length}${lang === "en" ? " stops" : "か所"}${sep}${fmtMin(x.totalMin)}</small></button>`).join("")}</div>
       ${r ? `<div class="route-detail">
         <p class="text">${esc(r.story[lang])}</p>
-        ${r.legs[0]?.walkMin > 0 && state.start.name ? `<p class="start-row">🚩 ${esc(t("startLabel"))}：<b>${esc(state.start.name[lang])}</b></p>` : ""}
+        ${r.legs[0]?.walkMin > 0 && state.start.name ? `<p class="start-row">🚩 ${esc(t("startLabel"))}${colon}<b>${esc(state.start.name[lang])}</b></p>` : ""}
         <ol class="stops">${r.stops.map((s, i) => `
           <li>${r.legs[i].walkMin > 0 ? `<span class="leg">🚶 ${esc(t("walk"))} ${r.legs[i].walkMin}${esc(t("minutes"))}</span>`
             // 歩く時間が0分：1番目なら出発地点そのもの。途中なら、前の名所のすぐ隣（「ここから出発」と出すと、途中から始まるように見える）
             : i === 0 ? `<span class="leg">🚩 ${esc(t("startHereLabel"))}</span>` : `<span class="leg">🚶 ${esc(t("nextDoor"))}</span>`}
             <div class="stop-row"><span class="num" style="--c:${ROUTE_COLOR[r.variant]}">${i + 1}</span><button class="stop" data-id="${s.id}" type="button"><b>${isFood(s.id) ? (s.kind === "cafe" ? "☕ " : "🍽 ") : ""}${esc(nameOf(s))}${state.stamped.has(s.id) ? ` <span class="mini-seal" title="${esc(t("stampDone"))}">${esc(t("sealMark"))}</span>` : ""}</b>
-            <small>${esc(t("arrive"))} +${fmtMin(s.arriveMin)} ・ ${esc(t("stay"))} ${s.stayMin}${esc(t("minutes"))}</small>
+            <small>${esc(t("arrive"))} +${fmtMin(s.arriveMin)}${lang === "en" ? " · " : " ・ "}${esc(t("stay"))} ${s.stayMin}${esc(t("minutes"))}</small>
             <span class="see-more">${esc(t(isFood(s.id) ? "seeOnMap" : "seeDetail"))} ›</span></button>
             ${r.stops.length > 1 ? `<button class="remove-stop" data-id="${s.id}" type="button" aria-label="${esc(t("removeStop"))}">✕<span>${esc(t("removeStop"))}</span></button>` : ""}</div>
             ${isFood(s.id) ? "" : `<div class="stop-links">

@@ -64,7 +64,7 @@ export function workPickOptions(): string {
   const groups = WORK_TYPES.map((type) => {
     const ws = (state.meta?.works ?? []).filter((w) => w.type === type && w.n >= 1).sort((a, b) => b.n - a.n);
     if (!ws.length) return "";
-    return `<optgroup label="${esc(t(`theme_${type}_all` as Key))}">${ws.map((w) => `<option value="${esc(w.ja)}" ${w.ja === form.work ? "selected" : ""}>${esc((lang === "en" ? w.en : null) ?? w.ja)}（${w.n}）</option>`).join("")}</optgroup>`;
+    return `<optgroup label="${esc(t(`theme_${type}_all` as Key))}">${ws.map((w) => `<option value="${esc(w.ja)}" ${w.ja === form.work ? "selected" : ""}>${esc((lang === "en" ? w.en : null) ?? w.ja)}${lang === "en" ? ` (${w.n})` : `（${w.n}）`}</option>`).join("")}</optgroup>`;
   }).join("");
   return `<option value="">${esc(t("workPickNone"))}</option>${groups}`;
 }
@@ -81,7 +81,7 @@ export function workThemeOptions(): string {
     for (const [key, w] of byWork) {
       if (w.type !== type || w.n < MIN_WORK_SPOTS) continue;
       const value = `tag:work:${key}`;
-      items.push(`<option value="${esc(value)}" ${value === form.theme ? "selected" : ""}>${esc((lang === "en" ? w.en : null) ?? w.ja)}（${w.n}）</option>`);
+      items.push(`<option value="${esc(value)}" ${value === form.theme ? "selected" : ""}>${esc((lang === "en" ? w.en : null) ?? w.ja)}${lang === "en" ? ` (${w.n})` : `（${w.n}）`}</option>`);
     }
     if (items.length) groups.push(`<optgroup label="${esc(t(`themeGroup_${type}`))}">${items.join("")}</optgroup>`);
   }

@@ -60,6 +60,19 @@ export function retime(r: api.Route, stops: api.Stop[], start: { lat: number; lo
   return nr;
 }
 
+/**
+ * 道順が取れたあとに、説明文の後ろに付ける一言。over＝選んだ時間より何分長いか、shift＝道のりで計算し直して何分増えたか。
+ * ルートは、作るときに選んだ時間の1割まで長くしてよい決まりなので、長い分をすべて「道のりのせい」とは書かない
+ */
+export function overNote(over: number, shift: number): api.Bilingual | null {
+  if (over <= 0) return null;
+  const road = shift > 0;
+  return {
+    ja: `選んだ時間より約${over}分長いルートです${road ? `（実際の道のりで計算すると、目安より約${shift}分長くなりました）` : ""}。`,
+    en: `This route is about ${over} min longer than the time you chose${road ? ` (on actual roads it takes about ${shift} min more than the estimate)` : ""}.`,
+  };
+}
+
 type Pt = { lat: number; lon: number };
 /**
  * 「＋追加」で名所を入れる位置（0＝出発地点のすぐ後）。歩く道のりがいちばん増えない所を選ぶ。
