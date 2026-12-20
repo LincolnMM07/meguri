@@ -160,3 +160,5 @@ fieldset.step:disabled .chip, fieldset.step:disabled input, fieldset.step:disabl
 .nearby li .nb-name { flex: 1; min-width: 0; }
 .nearby .add-stop { flex: none; padding: 6px 10px; font-size: 13px; }
 .nearby .badge { color: #b8860b; font-weight: 600; }
+.remove-stop { border: 0; background: none; color: #888; font-size: 12px; cursor: pointer; margin-left: 6px; padding: 2px 4px; }
+.remove-stop:hover { color: var(--accent); }

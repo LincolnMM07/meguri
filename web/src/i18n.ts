@@ -117,6 +117,7 @@ const dict = {
   nearbyTitle: { ja: "近くのほかの名所（出発地点から近い順）", en: "Other places nearby (closest first)" },
   nearbyHint: { ja: "行きたい所があれば「＋追加」で、このルートに入れられます。", en: "Tap \"+ Add\" to put a place into this route." },
   addStop: { ja: "＋追加", en: "+ Add" },
+  removeStop: { ja: "外す", en: "Remove" },
   knownBadge: { ja: "よく知られている", en: "Well known" },
   fromStartM: { ja: "出発地点から", en: "from start" },
   walkFrom: { ja: "から歩く", en: " (walk from here)" },

@@ -735,7 +735,8 @@ function renderRoute() {
             : i === 0 ? `<span class="leg">🚩 ${esc(t("startHereLabel"))}</span>` : `<span class="leg">🚶 ${esc(t("nextDoor"))}</span>`}
             <button class="stop" data-id="${s.id}" type="button"><b>${i + 1}. ${esc(nameOf(s))}</b>
             <small>${esc(t("arrive"))} +${fmtMin(s.arriveMin)} ・ ${esc(t("stay"))} ${s.stayMin}${esc(t("minutes"))}</small></button>
-            <a class="food-link" href="${esc(foodLink(s.lat, s.lon))}" target="_blank" rel="noopener" title="${esc(t("findFood"))}">🍴 ${esc(t("foodShort"))}</a></li>`).join("")}</ol>
+            <a class="food-link" href="${esc(foodLink(s.lat, s.lon))}" target="_blank" rel="noopener" title="${esc(t("findFood"))}">🍴 ${esc(t("foodShort"))}</a>
+            ${r.stops.length > 1 ? `<button class="remove-stop" data-id="${s.id}" type="button">✕ ${esc(t("removeStop"))}</button>` : ""}</li>`).join("")}</ol>
         ${realWalk.has(r)
           ? `<p class="muted small">🚶 ${esc(t("walkReal"))} <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">${esc(t("fixMap"))}</a></p>`
           : `<p class="muted small">⚠ ${esc(state.routeEstimate?.[lang] ?? "")}</p>`}
@@ -840,6 +841,7 @@ function renderRoute() {
     drawRoute(); renderRoute();
     el.scrollTop = 0;
   });
+  el.querySelectorAll<HTMLButtonElement>(".remove-stop").forEach((b) => b.addEventListener("click", () => { if (r) removeStop(r, b.dataset.id!); }));
   el.querySelectorAll<HTMLButtonElement>(".add-stop").forEach((b) => b.addEventListener("click", () => {
     const x = state.nearby.find((n) => n.id === b.dataset.id);
     if (r && x) addStop(r, x);
@@ -986,18 +988,44 @@ function storyOf(r: api.Route): api.Bilingual {
   return { ja: ja.join(""), en: en.join(" ") };
 }
 
+/** 「直線 × 1.3」の歩く道のり（m）。サーバーの目安と同じ */
+function walkM(a: { lat: number; lon: number }, b: { lat: number; lon: number }) {
+  const R = 6371000, rad = Math.PI / 180, dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h)) * 1.3;
+}
+
+/** 名所の並びが変わったルートを、新しいルートとして作り直す（歩く時間・到着の目安・合計・説明文） */
+function retime(r: api.Route, stops: api.Stop[]): api.Route {
+  const kmh = { slow: 3.2, normal: 4.0, fast: 4.8 }[form.pace as "slow" | "normal" | "fast"] ?? 4.0;
+  const legs: api.Leg[] = [];
+  const out = stops.map((x) => ({ ...x }));
+  let clock = 0, walkSum = 0, prev: { lat: number; lon: number; id?: string } = state.start;
+  for (const s of out) {
+    const m = walkM(prev, s), w = (m / 1000 / kmh) * 60;
+    clock += w; walkSum += w;
+    legs.push({ from: prev.id ?? "start", to: s.id, walkMin: Math.round(w), distanceM: Math.round(m) });
+    s.arriveMin = Math.round(clock);
+    clock += s.stayMin;
+    prev = s;
+  }
+  const nr: api.Route = { ...r, stops: out, legs, walkMin: Math.round(walkSum), totalMin: Math.round(clock + r.breakMin) };
+  nr.story = storyOf(nr);
+  return nr;
+}
+
+/** ルートを入れかえて描き直す（道に沿った道順と時間は、あらためて聞き直す） */
+function replaceRoute(r: api.Route, nr: api.Route) {
+  state.routes = state.routes.map((y) => (y === r ? nr : y));
+  drawRoute();
+  renderRoute();
+}
+
 /**
  * 「＋追加」：いちばん遠回りにならない位置に入れて、歩く時間と到着の目安を計算し直す。
  * ③で決めた時間をこえるときは、何分こえるかを伝えて、追加してよいかを聞く
  */
 function addStop(r: api.Route, x: api.Nearby) {
-  const kmh = { slow: 3.2, normal: 4.0, fast: 4.8 }[form.pace as "slow" | "normal" | "fast"] ?? 4.0;
-  const walkM = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => {
-    const R = 6371000, rad = Math.PI / 180, dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
-    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
-    return 2 * R * Math.asin(Math.sqrt(h)) * 1.3; // サーバーと同じ「直線 × 1.3」の目安
-  };
-  const min = (m: number) => (m / 1000 / kmh) * 60;
   const stayMin = Math.round(x.stayMin * (r.variant === "relaxed" ? 1.5 : 1));
   const added: api.Stop = { id: x.id, name_ja: x.name_ja, name_en: x.name_en, kind: x.kind as api.Stop["kind"], lat: x.lat, lon: x.lon, arriveMin: 0, stayMin };
   // 始めの名所が決まっているとき（歩く時間 0 分で始まる）は、その前には入れない
@@ -1008,28 +1036,24 @@ function addStop(r: api.Route, x: api.Nearby) {
     const extra = walkM(prev, added) + (next ? walkM(added, next) - walkM(prev, next) : 0);
     if (extra < best.extra) best = { pos, extra };
   }
-  const stops = [...r.stops.slice(0, best.pos), added, ...r.stops.slice(best.pos)].map((s) => ({ ...s }));
-  const legs: api.Leg[] = [];
-  let clock = 0, walkSum = 0, prev: { lat: number; lon: number; id?: string } = state.start;
-  for (const s of stops) {
-    const m = walkM(prev, s), w = min(m);
-    clock += w; walkSum += w;
-    legs.push({ from: prev.id ?? "start", to: s.id, walkMin: Math.round(w), distanceM: Math.round(m) });
-    s.arriveMin = Math.round(clock);
-    clock += s.stayMin;
-    prev = s;
-  }
-  const totalMin = Math.round(clock + r.breakMin);
-  const over = totalMin - form.minutes;
+  const nr = retime(r, [...r.stops.slice(0, best.pos), added, ...r.stops.slice(best.pos)]);
+  const over = nr.totalMin - form.minutes;
   if (over > 0 && !confirm(getLang() === "en"
-    ? `Adding ${nameOf(x)} makes this route about ${over} min longer than the ${form.minutes / 60}h you chose (about ${fmtMin(totalMin)} in total). Add it?`
-    : `「${x.name_ja}」を追加すると、③で決めた${timeLabel(form.minutes)}を約${over}分こえます（合計 約${fmtMin(totalMin)}）。追加しますか？`)) return;
-  const nr: api.Route = { ...r, stops, legs, walkMin: Math.round(walkSum), totalMin };
-  nr.story = storyOf(nr);
-  // 新しいルートとして入れかえる（道に沿った道順と時間は、あらためて聞き直す）
-  state.routes = state.routes.map((y) => (y === r ? nr : y));
-  drawRoute();
-  renderRoute();
+    ? `Adding ${nameOf(x)} makes this route about ${over} min longer than the ${form.minutes / 60}h you chose (about ${fmtMin(nr.totalMin)} in total). Add it?`
+    : `「${x.name_ja}」を追加すると、③で決めた${timeLabel(form.minutes)}を約${over}分こえます（合計 約${fmtMin(nr.totalMin)}）。追加しますか？`)) return;
+  replaceRoute(r, nr);
+}
+
+/** 「✕ 外す」：その名所をルートから外して、時間を計算し直す。外した名所は下の一覧に戻る（また追加できる） */
+function removeStop(r: api.Route, id: string) {
+  const s = r.stops.find((x) => x.id === id);
+  if (!s || r.stops.length <= 1) return;
+  if (!state.nearby.some((n) => n.id === id)) {
+    state.nearby.push({ id: s.id, name_ja: s.name_ja, name_en: s.name_en, kind: s.kind, lat: s.lat, lon: s.lon,
+      distanceM: Math.round(walkM(state.start, s) / 1.3), known: false, stayMin: Math.round(s.stayMin / (r.variant === "relaxed" ? 1.5 : 1)) });
+    state.nearby.sort((a, b) => a.distanceM - b.distanceM);
+  }
+  replaceRoute(r, retime(r, r.stops.filter((x) => x.id !== id)));
 }
 
 /** 道に沿った道順が取れたルート（線の点の列） */
