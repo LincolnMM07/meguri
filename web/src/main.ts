@@ -851,10 +851,10 @@ function renderRoute() {
           <li>${r.legs[i].walkMin > 0 ? `<span class="leg">🚶 ${esc(t("walk"))} ${r.legs[i].walkMin}${esc(t("minutes"))}</span>`
             // 歩く時間が0分：1番目なら出発地点そのもの。途中なら、前の名所のすぐ隣（「ここから出発」と出すと、途中から始まるように見える）
             : i === 0 ? `<span class="leg">🚩 ${esc(t("startHereLabel"))}</span>` : `<span class="leg">🚶 ${esc(t("nextDoor"))}</span>`}
-            <div class="stop-row"><button class="stop" data-id="${s.id}" type="button"><b>${i + 1}. ${isFood(s.id) ? (s.kind === "cafe" ? "☕ " : "🍽 ") : ""}${esc(nameOf(s))}${state.stamped.has(s.id) ? " 🔴" : ""}</b>
+            <div class="stop-row"><span class="num" style="--c:${ROUTE_COLOR[r.variant]}">${i + 1}</span><button class="stop" data-id="${s.id}" type="button"><b>${isFood(s.id) ? (s.kind === "cafe" ? "☕ " : "🍽 ") : ""}${esc(nameOf(s))}${state.stamped.has(s.id) ? ` <span class="mini-seal" title="${esc(t("stampDone"))}">${esc(t("sealMark"))}</span>` : ""}</b>
             <small>${esc(t("arrive"))} +${fmtMin(s.arriveMin)} ・ ${esc(t("stay"))} ${s.stayMin}${esc(t("minutes"))}</small>
             <span class="see-more">${esc(t(isFood(s.id) ? "seeOnMap" : "seeDetail"))} ›</span></button>
-            ${r.stops.length > 1 ? `<button class="btn remove-stop" data-id="${s.id}" type="button">✕ ${esc(t("removeStop"))}</button>` : ""}</div>
+            ${r.stops.length > 1 ? `<button class="remove-stop" data-id="${s.id}" type="button" aria-label="${esc(t("removeStop"))}">✕<span>${esc(t("removeStop"))}</span></button>` : ""}</div>
             ${isFood(s.id) ? "" : `<div class="stop-links">
               <button class="mini-jump near-jump" data-id="${s.id}" type="button">📍 ${esc(t("nearShort"))} ↓</button>
               <button class="mini-jump food-jump" data-id="${s.id}" type="button">🍴 ${esc(t("foodShort"))} ↓</button></div>`}</li>`).join("")}</ol>

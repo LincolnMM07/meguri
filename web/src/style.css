@@ -163,9 +163,7 @@ fieldset.step:disabled .chip, fieldset.step:disabled input, fieldset.step:disabl
 /* ルートの名所の「✕ 外す」と、一覧の「＋追加」：同じ大きさで、色で見分ける（外す＝赤、追加＝緑） */
 .stop-row { display: flex; gap: 6px; align-items: stretch; }
 .stop-row .stop { flex: 1; min-width: 0; }
-.btn.remove-stop, .btn.add-stop { flex: none; padding: 8px 12px; font-size: 14px; font-weight: 700; white-space: nowrap; align-self: center; }
-.btn.remove-stop { background: #fdecea; border-color: #e5a29b; color: #b3261e; }
-.btn.remove-stop:hover { background: #f9d6d2; }
+.btn.add-stop { flex: none; padding: 8px 12px; font-size: 14px; font-weight: 700; white-space: nowrap; align-self: center; }
 .btn.add-stop { background: #e6f4ea; border-color: #93c9a3; color: #1e7b3a; }
 .btn.add-stop:hover { background: #cfead8; }
 .stops-near .nb-name b, .stops-near .nb-name small { display: block; }
@@ -259,3 +257,41 @@ fieldset.step:disabled .chip, fieldset.step:disabled input, fieldset.step:disabl
 }
 @media (prefers-reduced-motion: reduce) { .confetti { display: none; } .stamp-seal::after { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .stamp-seal.anim, .stamp-fx *, .stamp-banner, .stamp-host { animation-duration: .01s !important; animation-delay: 0s !important; } }
+
+/* ===== ルートの名所の並び（2026-12-20 作り直し）：赤は番号とルートの線だけ。ほかは墨色と生成りで落ち着かせる ===== */
+.stops { position: relative; margin: 10px 0 12px; }
+.stops li { position: relative; padding-left: 40px; margin: 0; }
+/* 名所をつなぐ縦の線（地図の線と同じつながり） */
+.stops li::before { content: ""; position: absolute; left: 15px; top: 0; bottom: 0; border-left: 2px dotted #cfc4b6; }
+.stops li:last-child::before { bottom: auto; height: 34px; }
+.stops .leg { border-left: 0; margin: 0; padding: 6px 0 4px; font-size: 12px; color: var(--muted); }
+.stops .stop-row { position: relative; align-items: center; }
+/* 番号：地図の印と同じ色の丸 */
+.stops .num { position: absolute; left: -40px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; border-radius: 50%;
+  background: var(--c); color: #fff; font-weight: 800; font-size: 15px; display: grid; place-items: center;
+  box-shadow: 0 0 0 3px var(--paper), 0 2px 6px rgba(0, 0, 0, .18); z-index: 1; }
+.stops .stop { border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; background: #fff; box-shadow: 0 1px 2px rgba(43, 33, 28, .06); transition: box-shadow .15s, border-color .15s; }
+.stops .stop:hover { border-color: #cdbfae; box-shadow: 0 3px 10px rgba(43, 33, 28, .10); }
+.stops .stop b { font-size: 16px; display: flex; align-items: center; gap: 6px; }
+.stop .see-more { color: var(--muted); font-weight: 600; }
+.stops .stop:hover .see-more { color: var(--ink); }
+/* 外す：ふだんは控えめ。指を置いたときだけ赤 */
+.remove-stop { flex: none; align-self: center; display: grid; place-items: center; gap: 1px; width: 52px; padding: 6px 0; border: 1px solid var(--line); border-radius: 12px;
+  background: #fff; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
+.remove-stop span { font-size: 11px; font-weight: 600; }
+.remove-stop:hover, .remove-stop:active { border-color: #e5a29b; color: #b3261e; background: #fdf3f2; }
+/* 名所ごとの「この近くの名所」「この近くの食事」：文字だけの小さなボタン */
+.stops .stop-links { margin: 4px 0 2px; gap: 4px; }
+.mini-jump { border: 0; background: none; color: var(--muted); padding: 4px 8px; font-size: 12.5px; font-weight: 600; border-radius: 8px; }
+.mini-jump:hover { background: #f1ebe3; color: var(--ink); }
+/* スタンプ済みの小さな印（写真の上のスタンプと同じ、金の輪に朱の文字） */
+.mini-seal { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; border: 3px solid transparent;
+  background: radial-gradient(circle, #fffaf0 0 60%, #fff3d6 100%) padding-box,
+              conic-gradient(from 20deg, #b8860b, #ffe680, #d4a017, #fff2b0, #b8860b, #ffd700, #b8860b) border-box;
+  color: #c8101a; font-size: 11px; font-weight: 900; transform: rotate(-12deg); box-shadow: 0 1px 3px rgba(0, 0, 0, .25); }
+/* 「ルートに足せるもの」：白いカードに墨色の文字。数は黒い丸 */
+.jump-bar { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 12px; box-shadow: 0 1px 2px rgba(43, 33, 28, .06); }
+.jump-bar p { color: var(--ink); font-size: 13px; }
+.jump { border: 1px solid var(--line); background: var(--paper); color: var(--ink); display: inline-flex; align-items: center; gap: 6px; }
+.jump:hover { border-color: #cdbfae; background: #fff; }
+.jump b { margin: 0; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: var(--ink); color: #fff; font-size: 12px; display: inline-grid; place-items: center; }

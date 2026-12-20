@@ -165,6 +165,7 @@ const dict = {
   seeOnMap: { ja: "地図で見る", en: "Show on map" },
   stampDone: { ja: "スタンプ済み", en: "Stamp collected" },
   stampGet: { ja: "スタンプGET!", en: "Stamp collected!" },
+  sealMark: { ja: "済", en: "✓" },
   stampAutoHint: { ja: "スタンプは、この名所から 50m 以内に着くと自動で押されます（ルートの名所・開いている名所）。押されないときは、上のボタンでも押せます。", en: "The stamp is collected automatically when you are within 50 m (route stops and the place you have open). You can also use the button above." },
   geoHint: { ja: "住所・ホテル名・駅名で出発地点を探す", en: "Search a start: address, hotel, station" },
   geoSearch: { ja: "探す", en: "Search" },
