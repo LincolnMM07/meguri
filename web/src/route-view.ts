@@ -278,7 +278,7 @@ export function renderRoute() {
     state.routes = []; state.activeRoute = 0; state.routeNotice = null; state.routeEstimate = null;
     state.suggest = []; state.suggestTitle = null; state.area = "none"; state.firstId = null;
     Object.assign(form, { theme: "", work: "", minutes: 180, pace: "normal", avoidCrowds: false });
-    chosen.what = false; chosen.time = false; geoText = "";
+    chosen.what = false; chosen.time = true; geoText = "";
     drawRoute(); renderRoute();
     el.scrollTop = 0;
   });

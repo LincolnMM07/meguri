@@ -72,8 +72,9 @@ export const state = {
   /** 必ず1番目に寄る名所（一覧から選んだ場所など） */
   firstId: null as string | null,
 };
-/** ②（何を見たい）・③（何時間）を、自分で選んだか。選ぶまで次の問いとルートを作るボタンは押せない */
-export const chosen = { what: false, time: false };
+/** ②（何を見たい）を自分で選んだか。選ぶまで次の問いとルートを作るボタンは押せない。
+ *  ③（何時間）は、はじめから3時間を選んだ状態にする（中の値と、ボタンの見た目をそろえる） */
+export const chosen = { what: false, time: true };
 export const stepOk = () => ({ where: state.area !== "none", what: chosen.what, time: chosen.time });
 
 // ---- ルート ----
