@@ -111,6 +111,8 @@ button, input, select { font: inherit; color: inherit; }
 .geo-row input { flex: 1; min-width: 0; }
 .geo-hit { display: block; width: 100%; text-align: left; border: 1px solid #ddd; background: #fff; border-radius: 8px; padding: 6px 8px; margin: 0 0 4px; cursor: pointer; }
 .geo-hit small { display: block; color: var(--muted); font-size: 11px; }
+/* 「もっと見る」：候補の一覧の下に出す。携帯でも押しやすい大きさ */
+.more-hits { display: block; width: 100%; margin: 4px 0; padding: 10px 8px; border: 1px dashed #bbb; background: #fff; border-radius: 8px; color: var(--accent); font-size: 13px; cursor: pointer; text-align: center; }
 
 /* ルートの画面：① どこをめぐる？ ② 何を見たい？ ③ 何時間？ */
 .cond { margin: 0 0 10px; }

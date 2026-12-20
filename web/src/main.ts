@@ -355,13 +355,14 @@ function useGpsStart(lat: number, lon: number, accuracy: number) {
 async function findPlaces(q: string) {
   const lang = getLang();
   const [mine, geo] = await Promise.all([api.search(q).catch(() => ({ results: [] })), q.length >= 2 ? api.geocode(q).catch(() => ({ results: [], error: "busy" })) : Promise.resolve({ results: [] })]);
-  const hits = [
-    ...mine.results.slice(0, 3).map((x) => ({ name: lang === "en" ? x.name_en ?? x.name_ja : x.name_ja, detail: t(`kind_${x.kind}` as Key), lat: x.lat, lon: x.lon })),
-    ...geo.results.slice(0, 4).map((x) => ({ name: x.name, detail: x.detail, lat: x.lat, lon: x.lon })),
-  ];
+  // 最初に出すのは名所3件と地名4件。「もっと見る」で、名所（検索で出る分まで）と地名のすべてを出す
+  const mineAll = mine.results.map((x) => ({ name: lang === "en" ? x.name_en ?? x.name_ja : x.name_ja, detail: t(`kind_${x.kind}` as Key), lat: x.lat, lon: x.lon }));
+  const geoAll = geo.results.map((x) => ({ name: x.name, detail: x.detail, lat: x.lat, lon: x.lon }));
+  const all = [...mineAll, ...geoAll];
+  const hits = [...mineAll.slice(0, 3), ...geoAll.slice(0, 4)];
   // 候補を選ばずにルートを作るときに使う1件：名前がぴったり合うもの → 地名の1番目 → めぐりの名所の1番目
-  const best = hits.find((x) => x.name === q) ?? (geo.results[0] ? hits[Math.min(mine.results.length, 3)] : hits[0]);
-  return { hits, best, credit: geo.results.length > 0 };
+  const best = all.find((x) => x.name === q) ?? (geo.results[0] ? all[mine.results.length] : all[0]);
+  return { hits, all, best, credit: geo.results.length > 0 };
 }
 /** 欄に書いたまま、まだ候補を選んでいない言葉（画面を描き直しても消さない） */
 let geoText = "";
@@ -932,19 +933,29 @@ function renderRoute() {
     saveForm(f);
     box.innerHTML = `<p class="muted small">${esc(t("making"))}</p>`;
     try {
-      const { hits, credit } = await findPlaces(q);
-      box.innerHTML = hits.length
-        ? hits.map((x, i) => `<button class="geo-hit" type="button" data-i="${i}"><b>${esc(x.name)}</b><small>${esc(x.detail)}</small></button>`).join("") + (credit ? `<p class="muted small">${esc(t("geoCredit2"))}</p>` : "")
-        : `<p class="muted small">${esc(t("geoNone"))}</p>`;
-      box.querySelectorAll<HTMLButtonElement>(".geo-hit").forEach((b) => b.addEventListener("click", () => {
-        const x = hits[Number(b.dataset.i)];
-        // 選んだ駅・地名・名所から歩き始める（その場所を出発地点にする）
-        state.area = "exact";
-        setStart("spot", x.lat, x.lon, { ja: x.name, en: x.name });
-        state.firstId = null;
-        geoText = "";
-        renderRoute();
-      }));
+      const { hits, all, credit } = await findPlaces(q);
+      let more = false;
+      // 「もっと見る」を押すと、名所と地名の候補をすべて出す（押すまでは7件）
+      const draw = () => {
+        const list = more ? all : hits;
+        const left = all.length - hits.length;
+        box.innerHTML = list.length
+          ? list.map((x, i) => `<button class="geo-hit" type="button" data-i="${i}"><b>${esc(x.name)}</b><small>${esc(x.detail)}</small></button>`).join("")
+            + (!more && left > 0 ? `<button class="link more-hits" type="button">${esc(t("showMore", { n: left }))}</button>` : "")
+            + (credit ? `<p class="muted small">${esc(t("geoCredit2"))}</p>` : "")
+          : `<p class="muted small">${esc(t("geoNone"))}</p>`;
+        box.querySelectorAll<HTMLButtonElement>(".geo-hit").forEach((b) => b.addEventListener("click", () => {
+          const x = list[Number(b.dataset.i)];
+          // 選んだ駅・地名・名所から歩き始める（その場所を出発地点にする）
+          state.area = "exact";
+          setStart("spot", x.lat, x.lon, { ja: x.name, en: x.name });
+          state.firstId = null;
+          geoText = "";
+          renderRoute();
+        }));
+        box.querySelector<HTMLButtonElement>(".more-hits")?.addEventListener("click", () => { more = true; draw(); });
+      };
+      draw();
     } catch { box.innerHTML = `<p class="muted small">${esc(t("geoBusy"))}</p>`; }
   };
   $("#geo-btn").addEventListener("click", geoRun);
@@ -1483,12 +1494,22 @@ searchInput.addEventListener("input", () => {
   searchTimer = window.setTimeout(async () => {
     try {
       const { results: rs } = await api.search(q);
-      results.innerHTML = rs.length ? rs.slice(0, 8).map((r) => `<button type="button" data-id="${r.id}"><span class="dot" style="background:${KIND_COLOR[r.kind] ?? "#546e7a"}"></span>${esc(nameOf(r))}${(getLang() === "en" ? r.pref_en : r.pref_ja) ? `<small class="pref">${esc((getLang() === "en" ? r.pref_en : r.pref_ja) ?? "")}</small>` : ""}</button>`).join("") : `<div class="muted pad">—</div>`;
-      results.hidden = false;
-      results.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.addEventListener("click", () => {
-        results.hidden = true; searchInput.value = "";
-        selectSpot(b.dataset.id!, rs.find((x) => x.id === b.dataset.id));
-      }));
+      let more = false;
+      // 8件まで出して、「もっと見る」で残りの検索結果（サーバーは最大30件）を出す
+      const draw = () => {
+        const list = more ? rs : rs.slice(0, 8);
+        results.innerHTML = list.length
+          ? list.map((r) => `<button type="button" data-id="${r.id}"><span class="dot" style="background:${KIND_COLOR[r.kind] ?? "#546e7a"}"></span>${esc(nameOf(r))}${(getLang() === "en" ? r.pref_en : r.pref_ja) ? `<small class="pref">${esc((getLang() === "en" ? r.pref_en : r.pref_ja) ?? "")}</small>` : ""}</button>`).join("")
+            + (!more && rs.length > 8 ? `<button class="more-hits" type="button">${esc(t("showMore", { n: rs.length - 8 }))}</button>` : "")
+          : `<div class="muted pad">—</div>`;
+        results.hidden = false;
+        results.querySelectorAll<HTMLButtonElement>("button[data-id]").forEach((b) => b.addEventListener("click", () => {
+          results.hidden = true; searchInput.value = "";
+          selectSpot(b.dataset.id!, rs.find((x) => x.id === b.dataset.id));
+        }));
+        results.querySelector<HTMLButtonElement>(".more-hits")?.addEventListener("click", () => { more = true; draw(); });
+      };
+      draw();
     } catch { /* 検索の失敗は静かに無視 */ }
   }, 250);
 });

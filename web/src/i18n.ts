@@ -115,6 +115,7 @@ const dict = {
   stay: { ja: "滞在", en: "stay" },
   openMaps: { ja: "Googleマップで道順を見る", en: "Open walking directions in Google Maps" },
   startLabel: { ja: "出発地点", en: "Start from" },
+  showMore: { ja: "もっと見る（あと{n}件）", en: "Show more ({n} more)" },
   nearbyTitle: { ja: "近くのほかの名所（出発地点から近い順）", en: "Other places nearby (closest first)" },
   nearbyHint: { ja: "行きたい所があれば「＋追加」で、このルートに入れられます。", en: "Tap \"+ Add\" to put a place into this route." },
   addStop: { ja: "＋追加", en: "+ Add" },
