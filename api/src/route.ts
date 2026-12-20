@@ -37,9 +37,9 @@ export type Route = {
   title: { ja: string; en: string }; story: { ja: string; en: string };
   estimate: true; // 歩く時間は目安
 };
-export type WalkTime = (a: LatLon, b: LatLon) => { minutes: number; meters: number };
+export type WalkTime = (a: LatLon & { id?: string }, b: LatLon & { id?: string }) => { minutes: number; meters: number };
 
-const SPEED_KMH: Record<Pace, number> = { slow: 3.2, normal: 4.0, fast: 4.8 };
+export const SPEED_KMH: Record<Pace, number> = { slow: 3.2, normal: 4.0, fast: 4.8 };
 const STAY_MIN: Record<Kind, number> = { castle: 60, museum: 50, onsen: 60, temple: 35, garden: 30, roadside: 30, shrine: 25, spot: 15 };
 const STAY_FACTOR: Record<Pace, number> = { slow: 1.2, normal: 1.0, fast: 0.8 };
 const DETOUR = 1.3; // 道は直線より遠回りになるので、その分を足す
