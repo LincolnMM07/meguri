@@ -24,7 +24,7 @@ import { CACHE, PROPS } from "./fetch-shared.js";
 import { detectKind, notAVisitPlace, templateText, type Fact, type Kind } from "./templates.js";
 import type { Entity, OsmElement } from "./fetch.js";
 import { writePmtiles, type TilePoint } from "./pmtiles.js";
-import { ENRICH_IMG, ENRICH_WD, ENRICH_WP, type ImgInfo, type WdExtra, type WpExtract } from "./enrich.js";
+import { ENRICH_IMG, ENRICH_PV, ENRICH_WD, ENRICH_WP, type ImgInfo, type PageViews, type WdExtra, type WpExtract } from "./enrich.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "..", "..", "web", "public", "data");
@@ -91,6 +91,16 @@ function best<T extends { rank?: string }>(claims: T[] | undefined): T[] {
 /** OSM の営業時間・料金・サイト。OSM の名前と Wikidata の名前が同じとき（同じものを指しているとき）だけ使う */
 const osmInfo = new Map<string, { hours?: string; fee?: string; checked?: string; website?: string }>();
 const ended: Record<string, WdExtra> = existsSync(ENRICH_WD) ? JSON.parse(readFileSync(ENRICH_WD, "utf-8")) : (console.warn("⚠ enrich_wd.json がありません。npm run enrich を先に動かしてください"), {});
+
+/**
+ * 人気の目安：日本語版 Wikipedia で、この60日に記事が読まれた回数（enrich.ts）。
+ * 回数は数十〜数十万と幅が広いので、対数にして 0〜100 にそろえる（全国でいちばん読まれた名所が 100）。
+ * 取れていない名所は 0（Wikipedia が何語にあるか、という前の決め方とは混ぜない）
+ */
+const pageviews: Record<string, PageViews> = existsSync(ENRICH_PV) ? JSON.parse(readFileSync(ENRICH_PV, "utf-8")) : (console.warn("⚠ enrich_pv.json がありません。npm run enrich -w ingest -- --steps=pv を先に動かしてください（人気がすべて 0 になります）"), {});
+const PV_MAX = Math.max(1, ...Object.values(pageviews).map((x) => x.views));
+let noPageviews = 0;
+export const popularityOf = (views: number, max: number) => Math.round((100 * Math.log1p(Math.max(0, views))) / Math.log1p(max));
 
 /** 仕入れたものから、入れるスポットを決める（倉庫には触らない） */
 function buildPlaces(b: Bundle, seen: Set<string>) {
@@ -178,7 +188,7 @@ function buildPlaces(b: Bundle, seen: Set<string>) {
       ...(enTitle ? [{ kind: "wikipedia_en", url: wikiUrl("en", enTitle), revision: b.revisions[`en:${enTitle}`] ?? null, license: "CC BY-SA 4.0" }] : []),
     ];
     out.push({
-      id: qid, name_ja: nameJa, name_en: e.labels?.en?.value ?? null, kind, popularity: b.siteCounts[qid] ?? 0,
+      id: qid, name_ja: nameJa, name_en: e.labels?.en?.value ?? null, kind, popularity: pageviews[qid] ? popularityOf(pageviews[qid].views, PV_MAX) : (noPageviews++, 0),
       // 検索用の別名：Wikidata の別名と、日本語版 Wikipedia の記事名（名前と違うときだけ）
       aliases: [...new Set([...(b.aliases?.[qid] ?? []), jaTitle.replace(/\s+\([^()]+\)$/, "")])].filter((x) => x !== nameJa).join("|") || null,
       osm_ref: `${el.type}/${el.id}`, jawiki: wikiUrl("ja", jaTitle), enwiki: enTitle ? wikiUrl("en", enTitle) : null,

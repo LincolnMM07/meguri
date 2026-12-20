@@ -6,6 +6,8 @@
  *      → 1回に 150件ずつ、SPARQL でまとめて聞く
  *   2. Wikimedia Commons：写真の作者・ライセンス（表示するのが決まり）。50枚ずつ
  *   3. Wikipedia：記事の冒頭の文（日本語・英語）。20件ずつ
+ *   4. Wikipedia（日本語）：この60日に記事が読まれた回数（人気の目安）。50件ずつ（--steps=pv。取った日も残す）
+ *      季節（紅葉など）やニュースで上下するので、地図のデータを取り直すときに、これも取り直す（--steps=pv --refresh-pv）
  *
  * 相手のサーバーに負担をかけないよう、問い合わせのあいだは 2秒あける。
  * 使い方：npm run enrich --workspace=ingest
@@ -23,6 +25,9 @@ const readJson = <T>(f: string, d: T): T => (existsSync(f) ? (JSON.parse(readFil
 export const ENRICH_WD = join(CACHE, "enrich_wd.json");
 export const ENRICH_IMG = join(CACHE, "enrich_img.json");
 export const ENRICH_WP = join(CACHE, "enrich_wp.json");
+export const ENRICH_PV = join(CACHE, "enrich_pv.json");
+/** 日本語版 Wikipedia で、この60日に読まれた回数（at＝取った日） */
+export type PageViews = { views: number; at: string };
 
 /** Wikidata から：終わった記録（[性質, 値] の組）、写真のファイル名、公式サイト */
 export type WdExtra = { ended: Array<[string, string]>; image?: string; website?: string };
@@ -156,8 +161,42 @@ async function stepWikipedia(titles: Record<string, { ja?: string; en?: string }
   return done;
 }
 
+/** 日本語版 Wikipedia の記事が、この60日に読まれた回数。転送（別名の記事）は、転送先の数を使う */
+async function stepPageviews(titles: Record<string, { ja?: string; en?: string }>, refresh: boolean) {
+  const done: Record<string, PageViews> = refresh ? {} : readJson<Record<string, PageViews>>(ENRICH_PV, {});
+  const today = new Date().toISOString().slice(0, 10);
+  const todo = Object.entries(titles).filter(([id, t]) => t.ja && !done[id]);
+  console.log(`Wikipedia の読まれた回数：のこり ${todo.length} 件（${Math.ceil(todo.length / 50)} 回以上の問い合わせ）`);
+  for (const part of chunks(todo, 50)) {
+    const views = new Map<string, number>();
+    const normalized: Array<{ from: string; to: string }> = [], redirects: Array<{ from: string; to: string }> = [];
+    let cont: Record<string, string> = {};
+    // 1回で全部の答えが来ないことがある（continue）。終わるまで続きを聞く
+    for (let guard = 0; guard < 20; guard++) {
+      const u = "https://ja.wikipedia.org/w/api.php?" + new URLSearchParams({
+        action: "query", format: "json", formatversion: "2", prop: "pageviews", redirects: "1",
+        titles: part.map(([, t]) => t.ja!).join("|"), ...cont,
+      });
+      const r = (await getJson(u)) as { continue?: Record<string, string>; query: { normalized?: typeof normalized; redirects?: typeof redirects; pages: Array<{ title: string; pageviews?: Record<string, number | null> }> } };
+      normalized.push(...(r.query.normalized ?? [])); redirects.push(...(r.query.redirects ?? []));
+      for (const p of r.query.pages) if (p.pageviews) views.set(p.title, Object.values(p.pageviews).reduce<number>((a, v) => a + (v ?? 0), 0));
+      await sleep(WAIT);
+      if (!r.continue) break;
+      cont = r.continue;
+    }
+    const follow = (t: string) => {
+      for (const n of normalized) if (n.from === t) t = n.to;
+      for (const n of redirects) if (n.from === t) t = n.to;
+      return t;
+    };
+    for (const [id, t] of part) done[id] = { views: views.get(follow(t.ja!)) ?? 0, at: today };
+    writeFileSync(ENRICH_PV, JSON.stringify(done));
+  }
+  return done;
+}
+
 async function main() {
-  const steps = new Set((process.argv.find((a) => a.startsWith("--steps="))?.slice(8) ?? "wd,img,wp").split(","));
+  const steps = new Set((process.argv.find((a) => a.startsWith("--steps="))?.slice(8) ?? "wd,img,wp,pv").split(","));
   // 対象：倉庫に入っている名所（load.ts が書き出す一覧）と、Wikipedia の記事名
   const index = readJson<Record<string, string>>(join(CACHE, "places_index.json"), {});
   const ids = Object.keys(index);
@@ -167,6 +206,10 @@ async function main() {
   if (steps.has("wp")) {
     const titles = readJson<Record<string, { ja?: string; en?: string }>>(join(CACHE, "places_titles.json"), {});
     await stepWikipedia(titles);
+  }
+  if (steps.has("pv")) {
+    const titles = readJson<Record<string, { ja?: string; en?: string }>>(join(CACHE, "places_titles.json"), {});
+    await stepPageviews(titles, process.argv.includes("--refresh-pv"));
   }
   const ended = Object.values(wd).reduce((n, e) => n + e.ended.length, 0);
   console.log(`できました：終わった記録 ${ended} 件、写真 ${Object.values(wd).filter((e) => e.image).length} 件、公式サイト ${Object.values(wd).filter((e) => e.website).length} 件`);

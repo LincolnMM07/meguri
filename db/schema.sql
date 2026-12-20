@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS places (
   name_ja     TEXT NOT NULL,
   name_en     TEXT,
   kind        TEXT NOT NULL,             -- shrine / temple / castle / garden / museum / spot
-  popularity  INTEGER NOT NULL DEFAULT 0, -- Wikipedia が何言語にあるか（人気の目安）
+  popularity  INTEGER NOT NULL DEFAULT 0, -- 人気の目安 0〜100：日本語版 Wikipedia で60日に読まれた回数を対数にしたもの（ingest/src/load.ts）
   osm_ref     TEXT,                      -- 例：way/123456
   jawiki      TEXT,
   enwiki      TEXT,
