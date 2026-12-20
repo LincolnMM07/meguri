@@ -40,6 +40,8 @@ export type Route = {
 export type WalkTime = (a: LatLon & { id?: string }, b: LatLon & { id?: string }) => { minutes: number; meters: number };
 
 export const SPEED_KMH: Record<Pace, number> = { slow: 3.2, normal: 4.0, fast: 4.8 };
+/** 指定の時間を、どこまで超えてよいか（1割まで） */
+export const OVERRUN = 1.1;
 const STAY_MIN: Record<Kind, number> = { castle: 60, museum: 50, onsen: 60, temple: 35, garden: 30, roadside: 30, shrine: 25, spot: 15 };
 const STAY_FACTOR: Record<Pace, number> = { slow: 1.2, normal: 1.0, fast: 0.8 };
 const DETOUR = 1.3; // 道は直線より遠回りになるので、その分を足す
@@ -97,7 +99,8 @@ export function buildRoute(cands: Candidate[], req: RouteRequest, variant: Varia
   // 始めの名所が決まっているとき（一覧から選んだとき）は、そこを必ず1番目にして、残りをそこから組む
   const firstC = req.first ? cands.find((c) => c.id === req.first) : undefined;
   const origin: LatLon = firstC ?? req.start;
-  const budget = req.minutes - breakMin - (firstC ? stay(firstC) + walk(req.start, firstC).minutes : 0);
+  // 指定の時間の1割までは、はみ出してもよい（最初の名所の滞在が長くて、次が1〜2分の差で入らないのを防ぐ）
+  const budget = req.minutes * OVERRUN - breakMin - (firstC ? stay(firstC) + walk(req.start, firstC).minutes : 0);
   const left = poolFor(cands, req, variant).filter((c) => c !== firstC && !exclude.has(c.id));
 
   // 近い順：今いる所から、いちばん近い名所へ行く。時間に収まらなければ、次に近い名所を見る

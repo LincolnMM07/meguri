@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { haversineM, nearbyList, parseTheme, planRoutes, tagsOf, straightLineWalk, type Candidate } from "./route.js";
+import { haversineM, nearbyList, OVERRUN, parseTheme, planRoutes, tagsOf, straightLineWalk, type Candidate } from "./route.js";
 import { tableWalk } from "./walk-table.js";
 
 test("事実からテーマを決める（時代・国宝・霊場・阿弥陀）", () => {
@@ -49,10 +49,10 @@ test("距離：清水寺〜八坂神社はおよそ1.2km", () => {
   assert.ok(d > 1000 && d < 1400, String(d));
 });
 
-test("3案が時間内に収まり、王道と穴場でスポットが重ならない", () => {
+test("3案が時間の1割までの超過に収まり、王道と穴場でスポットが重ならない", () => {
   const routes = planRoutes(cands, { start, minutes: 180, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: false });
   assert.equal(routes.length, 3);
-  for (const r of routes) assert.ok(r.totalMin <= 180, `${r.variant} ${r.totalMin}`);
+  for (const r of routes) assert.ok(r.totalMin <= 180 * OVERRUN, `${r.variant} ${r.totalMin}`);
   const classic = new Set(routes[0].stops.map((s) => s.id));
   assert.ok(routes[1].stops.every((s) => !classic.has(s.id)));
 });
