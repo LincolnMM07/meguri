@@ -73,6 +73,12 @@ const state = {
   stamped: new Set<string>(),
   /** 「近くの食事」を押した名所（カフェ・レストランの一覧を、その名所の近くに切りかえる） */
   foodFocus: null as string | null,
+  /** 「この近くの名所」を押した名所（近くの名所の一覧を、その名所から近い順に切りかえる） */
+  nearFocus: null as string | null,
+  /** スタンプを押した日（スタンプの印に出す） */
+  stampDate: new Map<string, string>(),
+  /** 次に名所の画面を出すとき、スタンプを押す動きを見せる名所 */
+  stampAnim: null as string | null,
   suggestTitle: null as api.Bilingual | null,
   /**
    * どこをめぐるか（①）：none＝まだ決めていない、nation＝全国から選ぶ（②に合う場所を人気の順に出す）、
@@ -118,7 +124,7 @@ geolocate.on("trackuserlocationstart", () => { state.manualStart = false; });
 
 map.on("load", async () => {
   // これまでに押したスタンプ（ルートの名所に 🔴 を付けるため）
-  api.stamps(api.deviceId()).then(({ stamps }) => { for (const x of stamps) state.stamped.add(x.place_id); if (state.routes.length) renderRoute(); }).catch(() => {});
+  api.stamps(api.deviceId()).then(({ stamps }) => { for (const x of stamps) { state.stamped.add(x.place_id); state.stampDate.set(x.place_id, x.created_at); } if (state.routes.length) renderRoute(); }).catch(() => {});
   try {
     state.meta = await api.loadMeta();
     // 一覧を読む前にスタンプの画面を開いていたら、100名城の数を出すために作り直す
@@ -248,6 +254,27 @@ function setMe(lat: number, lon: number) {
   autoStamp();
 }
 
+/** スタンプが押せたとき：その名所の画面（写真・説明）を開いて、スタンプを「ポン」と押す動きを見せる */
+function gotStamp(id: string, pos?: { lat: number; lon: number }) {
+  state.stamped.add(id);
+  state.stampDate.set(id, new Date().toISOString());
+  state.stampAnim = id;
+  if (state.selected === id && !$("#panel-spot").hidden) renderSpot();
+  else selectSpot(id, pos);
+}
+
+/** 名所の写真の上に押す、スタンプの印（赤い丸）。anim のときは、上から押し付ける動き */
+function stampSeal(s: { name_ja: string; name_en: string | null; id: string }, anim: boolean) {
+  const d = state.stampDate.get(s.id);
+  const date = d ? new Date(d) : new Date();
+  const name = nameOf(s);
+  return `<div class="stamp-seal ${anim ? "anim" : ""}" aria-label="${esc(t("stampDone"))}">
+    <span class="seal-top">めぐり</span>
+    <span class="seal-name">${esc(name.length > 8 ? `${name.slice(0, 7)}…` : name)}</span>
+    <span class="seal-date">${date.getFullYear()}.${date.getMonth() + 1}.${date.getDate()}</span>
+  </div>${anim ? `<div class="stamp-ink"></div>` : ""}`;
+}
+
 /** 自動スタンプの距離（サーバーの決まりと同じ 50m） */
 const AUTO_STAMP_M = 50;
 const stamping = new Set<string>();
@@ -257,15 +284,18 @@ const stamping = new Set<string>();
  */
 async function autoStamp() {
   const me = state.me, r = state.routes[state.activeRoute];
-  if (!me || !r || (state.meAcc ?? 0) > 100) return;
-  for (const s of r.stops) {
+  if (!me || (state.meAcc ?? 0) > 100) return;
+  // ルートの名所と、いま開いている名所
+  const open = state.selected ? state.spots.get(state.selected) : undefined;
+  const targets: Array<{ id: string; lat: number; lon: number; name_ja: string; name_en: string | null }> = [...(r?.stops ?? []), ...(open ? [open] : [])];
+  for (const s of targets) {
     if (!/^Q\d+$/.test(s.id) || state.stamped.has(s.id) || stamping.has(s.id) || metersTo(me, s) > AUTO_STAMP_M) continue;
     stamping.add(s.id);
     try {
       const res = await api.checkin({ deviceId: api.deviceId(), placeId: s.id, lat: me.lat, lon: me.lon });
       if (res.ok) {
-        state.stamped.add(s.id);
-        if (!res.already) toast(t("stampAuto", { name: nameOf(s) }));
+        if (!res.already) { toast(t("stampAuto", { name: nameOf(s) })); gotStamp(s.id, s); }
+        else state.stamped.add(s.id);
         renderRoute();
       }
     } catch { /* 次に現在地が変わったとき、もう一度 */ }
@@ -335,6 +365,8 @@ document.querySelectorAll<HTMLButtonElement>(".tab").forEach((b) => b.addEventLi
 
 /** テスト用の項目は、手元で動かしているときか、アドレスに ?debug=1 を付けたときだけ出す */
 const SHOW_DEV = import.meta.env.DEV || new URLSearchParams(location.search).has("debug");
+// テスト用：手元か ?debug=1 のときだけ、現在地を数字で決められるようにする（自動スタンプの確かめに使う）
+if (SHOW_DEV) (window as unknown as { meguriTest: unknown }).meguriTest = { setMe: (lat: number, lon: number) => setMe(lat, lon) };
 function devLocButton() {
   if (!SHOW_DEV) return "";
   return `<button class="link dev" id="dev-loc" type="button">🧪 ${esc(state.devPick ? t("devLocOn") : t("devLoc"))}</button>`;
@@ -534,8 +566,13 @@ function renderSpot() {
   const facts = s.facts.filter((f) => factLabel(f));
   const wiki = lang === "en" && s.enwiki ? s.enwiki : s.jawiki;
   const wpText = isHidden ? null : lang === "en" ? (s.enwiki ? s.wp_en : null) : s.wp_ja;
+  const stamped = state.stamped.has(s.id);
+  const anim = state.stampAnim === s.id;
+  state.stampAnim = null;
   el.innerHTML = `
     <button class="close-btn" id="spot-close" type="button" aria-label="${esc(t("close"))}">✕ ${esc(t("close"))}</button>
+    <div class="stamp-host">
+    ${stamped ? stampSeal(s, anim) : ""}
     <div class="spot-head">
       <span class="kind" style="background:${KIND_COLOR[s.kind] ?? "#546e7a"}">${esc(t(`kind_${s.kind}` as Key))}</span>
       <h2>${esc(nameOf(s))}</h2>
@@ -543,6 +580,7 @@ function renderSpot() {
     </div>
     ${s.image ? `<figure class="photo"><img src="${esc(safeUrl(s.image.thumb))}" alt="${esc(nameOf(s))}" loading="lazy" referrerpolicy="no-referrer"/>
       <figcaption>${esc(t("photo"))}：<a href="${esc(safeUrl(s.image.page))}" target="_blank" rel="noopener">${esc(s.image.artist)}</a>（${s.image.licenseUrl ? `<a href="${esc(safeUrl(s.image.licenseUrl))}" target="_blank" rel="noopener">${esc(s.image.license)}</a>` : esc(s.image.license)}）Wikimedia Commons</figcaption></figure>` : ""}
+    </div>
     ${isHidden ? `<p class="notice">${esc(t("hiddenText"))}</p>` : text ? `<p class="text">${esc(text)}</p><p class="how">${esc(t("howMade"))}</p>` : `<p class="muted">${esc(t("noText"))}</p>`}
     ${wpText ? `<blockquote class="wp"><p>${esc(wpText)}</p><footer>${esc(t("wpFrom"))} <a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a>（<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ja" target="_blank" rel="noopener">CC BY-SA 4.0</a>）</footer></blockquote>` : ""}
     ${s.website || s.hours || s.fee ? `<dl class="info">
@@ -552,10 +590,11 @@ function renderSpot() {
       </dl>${s.hours || s.fee ? `<p class="how">${esc(t("osmInfoNote"))}${s.checked ? `（${esc(t("checkedOn"))} ${esc(s.checked)}）` : ""}</p>` : ""}` : ""}
     <p class="near"><a href="${esc(foodLink(s.lat, s.lon))}" target="_blank" rel="noopener">🍴 ${esc(t("findFood"))}</a></p>
     <div class="actions">
-      <button class="btn primary" id="btn-checkin" type="button">🔴 ${esc(t("checkin"))}</button>
+      ${stamped ? `<button class="btn" id="btn-checkin" type="button" disabled>✅ ${esc(t("stampDone"))}</button>` : `<button class="btn primary" id="btn-checkin" type="button">🔴 ${esc(t("checkin"))}</button>`}
       <button class="btn ghost" id="btn-start-here" type="button">🚩 ${esc(t("startHere"))}</button>
       ${isHidden ? "" : `<button class="btn ghost" id="btn-report" type="button">${esc(t("report"))}</button>`}
     </div>
+    ${stamped ? "" : `<p class="how">${esc(t("stampAutoHint"))}</p>`}
     ${facts.length && !isHidden ? `<details class="facts"><summary>${esc(t("facts"))}</summary><dl>${facts.map((f) => `
       <dt>${esc(t(`prop_${f.prop}` as Key))}</dt><dd>${esc(factLabel(f) ?? "")}${f.url
         ? ` <a class="ref-link" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(t(/^https:\/\/www\.wikidata\.org\//.test(f.url) ? "wikidataSource" : "officialSource"))}</a>`
@@ -563,6 +602,8 @@ function renderSpot() {
     <p class="sources">${esc(t("sources"))}：<a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a> ・ <a href="${esc(s.wikidata)}" target="_blank" rel="noopener">Wikidata</a></p>
     ${devLocButton()}`;
   $("#btn-checkin").addEventListener("click", () => doCheckin(s.id));
+  // スタンプを押した瞬間は、携帯を短くふるわせる
+  if (anim) navigator.vibrate?.([30, 60, 120]);
   $("#spot-close").addEventListener("click", closeSpot);
   $("#btn-start-here").addEventListener("click", () => {
     // このスポットを出発地点にして、すぐにルートを作る
@@ -584,7 +625,8 @@ async function doCheckin(placeId: string) {
     const r = await api.checkin({ deviceId: api.deviceId(), placeId, lat: state.me.lat, lon: state.me.lon });
     if (r.error) toast(r.error);
     else if (!r.ok) toast(t("stampFar", { d: r.distanceM, r: r.radiusM }));
-    else { state.stamped.add(placeId); toast(r.already ? t("stampAlready") : t("stampOk")); }
+    else if (!r.already) gotStamp(placeId);
+    else { state.stamped.add(placeId); toast(t("stampAlready")); renderSpot(); }
   } catch { toast(t("error")); }
 }
 
@@ -785,9 +827,12 @@ function renderRoute() {
             // 歩く時間が0分：1番目なら出発地点そのもの。途中なら、前の名所のすぐ隣（「ここから出発」と出すと、途中から始まるように見える）
             : i === 0 ? `<span class="leg">🚩 ${esc(t("startHereLabel"))}</span>` : `<span class="leg">🚶 ${esc(t("nextDoor"))}</span>`}
             <div class="stop-row"><button class="stop" data-id="${s.id}" type="button"><b>${i + 1}. ${isFood(s.id) ? (s.kind === "cafe" ? "☕ " : "🍽 ") : ""}${esc(nameOf(s))}${state.stamped.has(s.id) ? " 🔴" : ""}</b>
-            <small>${esc(t("arrive"))} +${fmtMin(s.arriveMin)} ・ ${esc(t("stay"))} ${s.stayMin}${esc(t("minutes"))}</small></button>
+            <small>${esc(t("arrive"))} +${fmtMin(s.arriveMin)} ・ ${esc(t("stay"))} ${s.stayMin}${esc(t("minutes"))}</small>
+            <span class="see-more">${esc(t(isFood(s.id) ? "seeOnMap" : "seeDetail"))} ›</span></button>
             ${r.stops.length > 1 ? `<button class="btn remove-stop" data-id="${s.id}" type="button">✕ ${esc(t("removeStop"))}</button>` : ""}</div>
-            ${isFood(s.id) ? "" : `<button class="food-link food-jump" data-id="${s.id}" type="button">🍴 ${esc(t("foodShort"))} ↓</button>`}</li>`).join("")}</ol>
+            ${isFood(s.id) ? "" : `<div class="stop-links">
+              <button class="mini-jump near-jump" data-id="${s.id}" type="button">📍 ${esc(t("nearShort"))} ↓</button>
+              <button class="mini-jump food-jump" data-id="${s.id}" type="button">🍴 ${esc(t("foodShort"))} ↓</button></div>`}</li>`).join("")}</ol>
         ${jumpBarHtml(r)}
         ${realWalk.has(r)
           ? `<p class="muted small">🚶 ${esc(t("walkReal"))} <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">${esc(t("fixMap"))}</a></p>`
@@ -930,6 +975,13 @@ function renderRoute() {
     renderRoute();
     scrollPanelTo("#sec-food");
   }));
+  // 名所ごとの「この近くの名所」：下の近くの名所の一覧を、その名所から近い順に切りかえて、そこまで動かす
+  el.querySelectorAll<HTMLButtonElement>(".near-jump").forEach((b) => b.addEventListener("click", () => {
+    state.nearFocus = b.dataset.id!;
+    renderRoute();
+    scrollPanelTo("#sec-nearby");
+  }));
+  document.querySelector("#near-all")?.addEventListener("click", () => { state.nearFocus = null; renderRoute(); scrollPanelTo("#sec-nearby"); });
   document.querySelector("#food-all")?.addEventListener("click", () => { state.foodFocus = null; renderRoute(); scrollPanelTo("#sec-food"); });
   // 「ルートに足せるもの」の案内：押すと、その一覧まで動かす
   el.querySelectorAll<HTMLButtonElement>(".jump").forEach((b) => b.addEventListener("click", () => {
@@ -1061,7 +1113,7 @@ function applyResult(res: Awaited<ReturnType<typeof api.planRoutes>>) {
   // その地域の名所から始めたとき・作品の場所から始めたときは、地図の出発地点もそこに動かす
   if (res.startUsed) { setStart("spot", res.startUsed.lat, res.startUsed.lon, { ja: res.startUsed.name_ja, en: res.startUsed.name_en ?? res.startUsed.name_ja }, false); state.firstId = res.startUsed.id; }
   state.area = area === "nation" && res.startUsed ? "place" : area;
-  state.routes = res.routes; state.activeRoute = 0; state.nearby = res.nearby ?? []; state.foodFocus = null;
+  state.routes = res.routes; state.activeRoute = 0; state.nearby = res.nearby ?? []; state.foodFocus = null; state.nearFocus = null;
   state.routeNotice = res.notice; state.routeEstimate = res.estimate; state.suggest = res.suggest ?? []; state.suggestTitle = null;
   if (!res.routes.length && !res.outOfArea && !res.notice) toast(t("noRoute"));
   drawRoute();
@@ -1203,12 +1255,21 @@ function jumpBarHtml(r: api.Route): string {
 /** ルートの下に出す、まだ入っていない近くの名所（近い順に12か所まで） */
 function nearbyHtml(r: api.Route): string {
   const inRoute = new Set(r.stops.map((s) => s.id));
-  const list = state.nearby.filter((n) => !inRoute.has(n.id)).slice(0, 12);
-  if (!list.length) return "";
+  const focus = state.nearFocus ? r.stops.find((s) => s.id === state.nearFocus) : undefined;
   const dist = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10}m` : `${(m / 1000).toFixed(1)}km`);
-  return `<div class="nearby" id="sec-nearby"><h4>📍 ${esc(t("nearbyTitle"))}</h4><p class="muted small">${esc(t("nearbyHint"))}</p><ul>${list.map((n) => `
+  const all = state.nearby.filter((n) => !inRoute.has(n.id));
+  // 名所を選んだときは、その名所から近い順（直線の距離）
+  const list = (focus
+    ? all.map((n) => ({ ...n, distanceM: Math.round(metersTo(focus, n)) })).sort((a, b) => a.distanceM - b.distanceM)
+    : all).slice(0, 12);
+  if (!list.length) return "";
+  const title = focus ? t("nearbyOf", { name: nameOf(focus) }) : t("nearbyTitle");
+  return `<div class="nearby" id="sec-nearby"><h4>📍 ${esc(title)}</h4>
+    ${focus ? `<button class="link" id="near-all" type="button">${esc(t("nearbyAll"))}</button>` : ""}
+    <p class="muted small">${esc(t("nearbyHint"))}</p><ul>${list.map((n) => `
     <li><button class="stop nb-name" data-id="${n.id}" type="button"><b>${esc(nameOf(n))}</b>
-      <small>${esc(t(`kind_${n.kind}` as Key))} ・ ${esc(t("fromStartM"))} ${dist(n.distanceM)}${n.known ? ` ・ <span class="badge">★ ${esc(t("knownBadge"))}</span>` : ""}</small></button>
+      <small>${esc(t(`kind_${n.kind}` as Key))} ・ ${esc(t(focus ? "foodFromStop" : "fromStartM"))} ${dist(n.distanceM)}${n.known ? ` ・ <span class="badge">★ ${esc(t("knownBadge"))}</span>` : ""}</small>
+      <span class="see-more">${esc(t("seeDetail"))} ›</span></button>
       <button class="btn add-stop" data-id="${n.id}" type="button">${esc(t("addStop"))}</button></li>`).join("")}</ul></div>`;
 }
 
