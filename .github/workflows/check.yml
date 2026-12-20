@@ -16,9 +16,10 @@ jobs:
       - run: npm ci
       - name: 型の確かめ
         run: npm run typecheck
-      - name: テスト（ルートの計算・解説の文・聖地の登録）
+      - name: テスト（ルートの計算・解説の文・聖地の登録・画面の計算）
         run: |
           npm test -w api
           npm test -w ingest
+          npm test -w web
       - name: 画面を組み立てる
         run: npm run build -w web
