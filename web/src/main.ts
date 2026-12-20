@@ -652,6 +652,8 @@ function themeLabel(value: string): string {
 /** 「どこをめぐる？」の今の答え（地図の場所なら、地図の真ん中にいちばん近い駅の名前で出す） */
 function areaLabel(): string {
   const lang = getLang();
+  // 欄に書いたところ（まだ候補を選んでいなくても、ルートを作るときにそこを探して歩き始める）
+  if (geoText.trim()) return `${geoText.trim()}${t("walkFrom")}`;
   if (state.area === "map") {
     const c = map.getCenter();
     const s = nearestStart(c.lat, c.lng);
@@ -676,8 +678,8 @@ function renderRoute() {
     <form id="route-form" class="route-form">
       <h3 class="q">${esc(t("q_where"))}</h3>
       <div class="chips">
-        <button type="button" class="chip ${state.area === "map" ? "on" : ""}" data-area="map">🗺 ${esc(t("area_map"))}</button>
-        <button type="button" class="chip ${state.area === "gps" ? "on" : ""}" data-area="gps">📍 ${esc(t("area_gps"))}</button>
+        <button type="button" class="chip ${state.area === "map" && !geoText.trim() ? "on" : ""}" data-area="map">🗺 ${esc(t("area_map"))}</button>
+        <button type="button" class="chip ${state.area === "gps" && !geoText.trim() ? "on" : ""}" data-area="gps">📍 ${esc(t("area_gps"))}</button>
       </div>
       <div class="geo-row"><input id="geo-q" type="search" maxlength="80" value="${esc(geoText)}" placeholder="${esc(t("areaHint"))}"/><button class="btn ghost" id="geo-btn" type="button">${esc(t("geoSearch"))}</button></div>
       <div id="geo-results"></div>
@@ -735,6 +737,7 @@ function renderRoute() {
   // どこをめぐる？
   f.querySelectorAll<HTMLButtonElement>("[data-area]").forEach((b) => b.addEventListener("click", () => {
     saveForm(f);
+    geoText = "";
     if (b.dataset.area === "map") { state.area = "map"; renderRoute(); return; }
     // 現在地：すでに GPS を追っているなら、その現在地を使う（ボタンを押すと追跡が止まってしまうので）
     const watching = (geolocate as unknown as { _watchState?: string })._watchState !== "OFF";
@@ -777,7 +780,12 @@ function renderRoute() {
     } catch { box.innerHTML = `<p class="muted small">${esc(t("geoBusy"))}</p>`; }
   };
   $("#geo-btn").addEventListener("click", geoRun);
-  ($("#geo-q") as HTMLInputElement).addEventListener("input", (e) => { geoText = (e.target as HTMLInputElement).value; });
+  // 書いているあいだも「めぐる場所」をすぐ変える（候補を選ばなくても、ここから歩くと分かるように）
+  ($("#geo-q") as HTMLInputElement).addEventListener("input", (e) => {
+    geoText = (e.target as HTMLInputElement).value;
+    const l = document.querySelector("#area-label"); if (l) l.textContent = areaLabel();
+    f.querySelectorAll<HTMLButtonElement>("[data-area]").forEach((b) => b.classList.toggle("on", !geoText.trim() && b.dataset.area === state.area));
+  });
   ($("#geo-q") as HTMLInputElement).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); geoRun(); } });
   // 全国から選ぶ：テーマ（作品）に合う場所を、人気の順に
   document.querySelector("#btn-top")?.addEventListener("click", async () => {
