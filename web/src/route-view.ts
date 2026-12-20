@@ -29,8 +29,8 @@ export async function findPlaces(q: string) {
   const lang = getLang();
   const [mine, geo] = await Promise.all([api.search(q).catch(() => ({ results: [] })), q.length >= 2 ? api.geocode(q).catch(() => ({ results: [], error: "busy" })) : Promise.resolve({ results: [] })]);
   // 最初に出すのは名所3件と地名4件。「もっと見る」で、名所（検索で出る分まで）と地名のすべてを出す
-  const mineAll = mine.results.map((x) => ({ name: lang === "en" ? x.name_en ?? x.name_ja : x.name_ja, detail: t(`kind_${x.kind}` as Key), lat: x.lat, lon: x.lon }));
-  const geoAll = geo.results.map((x) => ({ name: x.name, detail: x.detail, lat: x.lat, lon: x.lon }));
+  const mineAll = mine.results.map((x) => ({ name: lang === "en" ? x.name_en ?? x.name_ja : x.name_ja, detail: t(`kind_${x.kind}` as Key), lat: x.lat, lon: x.lon, icon: "📍" }));
+  const geoAll = geo.results.map((x) => ({ name: x.name, detail: x.detail, lat: x.lat, lon: x.lon, icon: x.icon ?? "📍" }));
   return { ...composeHits(mineAll, geoAll, q), credit: geo.results.length > 0 };
 }
 /** 欄に書いたまま、まだ候補を選んでいない言葉（画面を描き直しても消さない） */
@@ -204,7 +204,7 @@ export function renderRoute() {
         const list = more ? all : hits;
         const left = all.length - hits.length;
         box.innerHTML = list.length
-          ? list.map((x, i) => `<button class="geo-hit" type="button" data-i="${i}"><b>${esc(x.name)}</b><small>${esc(x.detail)}</small></button>`).join("")
+          ? list.map((x, i) => `<button class="geo-hit" type="button" data-i="${i}"><b><span class="geo-icon" aria-hidden="true">${x.icon}</span> ${esc(x.name)}</b><small>${esc(x.detail)}</small></button>`).join("")
             + (!more && left > 0 ? `<button class="link more-hits" type="button">${esc(t("showMore", { n: left }))}</button>` : "")
             + (list.length ? `<p class="muted small">${esc(t("geoPreviewHint"))}</p>` : "")
             + (credit ? `<p class="muted small">${esc(t("geoCredit2"))}</p>` : "")

@@ -31,7 +31,7 @@ const WORK_ALIASES: Record<string, string[]> = Object.fromEntries(
 /** 作品名から作るルートで、その作品の場所に付ける印（ふつうのテーマとは別） */
 const WORK_SEARCH_TAG = "work:search";
 /** 住所検索の結果を覚えておく（同じ言葉で何度も聞かない）と、最後に聞いた時刻 */
-const geoCache = new Map<string, Array<{ name: string; detail: string; lat: number; lon: number }>>();
+const geoCache = new Map<string, Array<{ name: string; detail: string; lat: number; lon: number; icon: string }>>();
 let geoLast = 0;
 /** 歩く道順（OSRM の歩行者用）。同じ道順は覚えておいて、もう一度は聞かない */
 const walkCache = new Map<string, { path: [number, number][]; legs: number[] }>();

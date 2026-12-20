@@ -3,7 +3,7 @@
 
 /** Nominatim（jsonv2）の答えのうち、使う部分 */
 export type GeoRow = { display_name: string; name?: string; lat: string; lon: string; category?: string; type?: string };
-export type GeoResult = { name: string; detail: string; lat: number; lon: number };
+export type GeoResult = { name: string; detail: string; lat: number; lon: number; icon: string };
 
 /** 種類の言葉（type を優先し、なければ category）。画面では、住所の前に「駅・」のように付ける */
 const KIND_BY_TYPE: Record<string, string> = {
@@ -17,6 +17,16 @@ const KIND_BY_CATEGORY: Record<string, string> = {
 };
 export function geoKind(x: Pick<GeoRow, "category" | "type">): string {
   return KIND_BY_TYPE[x.type ?? ""] ?? KIND_BY_CATEGORY[x.category ?? ""] ?? "";
+}
+
+/** 種類ごとの絵（画面で名前の前に出す）。分からないものは📍 */
+const ICON_BY_KIND: Record<string, string> = {
+  "駅": "🚉", "電停": "🚋", "バス停": "🚌", "道": "🛣️", "商業施設": "🛍️", "商店街": "🛍️", "スーパー": "🛒", "店": "🏪",
+  "城": "🏯", "寺": "🛕", "神社": "⛩️", "博物館・美術館": "🏛️", "公園": "🌳", "宿": "🛏️", "自然": "⛰️", "建物": "🏢",
+  "市": "🏘️", "町": "🏘️", "村": "🏘️", "地区": "🏘️", "地名": "🏘️", "行政区": "🗾", "観光": "📷", "施設": "🏫",
+};
+export function geoIcon(kind: string): string {
+  return ICON_BY_KIND[kind] ?? "📍";
 }
 
 /** 住所の部分（「日本」と郵便番号は出さない）。名前と同じ最初の部分は、名前の方に任せて外す */
@@ -36,11 +46,12 @@ export function shapeGeo(rows: GeoRow[]): GeoResult[] {
     const name = x.name || x.display_name.split(",")[0].trim();
     const kind = geoKind(x);
     const addr = addressParts(x, name).join(", ");
+    const icon = geoIcon(kind);
     const detail = (kind ? `${kind}・` : "") + addr;
     const key = `${name}|${detail}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ name, detail: detail.slice(0, 80), lat: Number(x.lat), lon: Number(x.lon) });
+    out.push({ name, detail: detail.slice(0, 80), lat: Number(x.lat), lon: Number(x.lon), icon });
   }
   return out;
 }

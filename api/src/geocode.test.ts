@@ -11,6 +11,8 @@ test("同じ名前の駅・商店街は、種類と住所で区別できる", ()
   assert.equal(out[0].name, "近鉄四日市駅");
   assert.equal(out[0].detail, "駅・諏訪栄町, 四日市市, 三重県");
   assert.equal(out[1].detail, "道・二番街商店街, 諏訪栄町, 四日市市, 三重県");
+  assert.equal(out[0].icon, "🚉");
+  assert.equal(out[1].icon, "🛣️");
 });
 
 test("同じ名前で、種類も住所も同じ表示のものは1つにまとめる", () => {

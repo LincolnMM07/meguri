@@ -18,12 +18,12 @@ const MINE = [
 ];
 /** 地名の候補（OpenStreetMap の答えの形） */
 const GEO = [
-  { name: "テスト地名1", detail: "市", lat: 26.33, lon: 127.8 },
-  { name: "テスト地名2", detail: "町", lat: 26.34, lon: 127.81 },
-  { name: "テスト地名3", detail: "村", lat: 26.35, lon: 127.82 },
-  { name: "テスト地名4", detail: "駅", lat: 26.36, lon: 127.83 },
-  { name: "テスト地名5", detail: "区", lat: 26.37, lon: 127.84 },
-  { name: "テスト地名6", detail: "島", lat: 26.38, lon: 127.85 },
+  { name: "テスト地名1", detail: "市", lat: 26.33, lon: 127.8, icon: "🏘️" },
+  { name: "テスト地名2", detail: "駅・町", lat: 26.34, lon: 127.81, icon: "🚉" },
+  { name: "テスト地名3", detail: "バス停・村", lat: 26.35, lon: 127.82, icon: "🚌" },
+  { name: "テスト地名4", detail: "道・区", lat: 26.36, lon: 127.83, icon: "🛣️" },
+  { name: "テスト地名5", detail: "区", lat: 26.37, lon: 127.84, icon: "🗾" },
+  { name: "テスト地名6", detail: "島", lat: 26.38, lon: 127.85, icon: "📍" },
 ];
 /** 上の検索欄・地名の候補の名所の答え（10件。8件を出して、残りは「もっと見る」で出す） */
 const SEARCH = MINE.map((m) => ({ id: m.id, name_ja: m.name_ja, name_en: m.name_en, kind: m.kind, pref_ja: "沖縄県", pref_en: "Okinawa", lat: m.lat, lon: m.lon }));
