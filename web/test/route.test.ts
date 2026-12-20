@@ -71,6 +71,26 @@ test("✕ 外す：名所を外すと、残りの名所でルートが作り直�
   assert.match(less.story.ja, /^2か所/);
 });
 
+test("＋追加・✕ 外すでも、変わらない区間は前の道のり（道のりの表・道順）を使う", () => {
+  const a = stop("A", 135.769), b = stop("B", 135.780), c = stop("C", 135.791);
+  const full = retime(route([a, b, c]), [a, b, c], start, "normal");
+  // 道に沿った道のりが取れたつもりで、区間の道のりを「まっすぐ × 1.3」と違う値にする
+  full.legs[0].distanceM = 2000; // 出発地点 → A
+  full.legs[2].distanceM = 3000; // B → C
+  // A を外すと、出発地点 → B は新しい区間（目安）、B → C は前の 3000m のまま（4km/h で 45分）
+  const noA = retime(full, full.stops.filter((s) => s.id !== "A"), start, "normal");
+  assert.equal(noA.legs[0].distanceM, Math.round(walkM(start, b)));
+  assert.equal(noA.legs[1].distanceM, 3000);
+  assert.equal(noA.legs[1].walkMin, 45);
+  // C を外すと、出発地点 → A は前の 2000m のまま（30分）
+  const noC = retime(full, full.stops.filter((s) => s.id !== "C"), start, "normal");
+  assert.equal(noC.legs[0].distanceM, 2000);
+  assert.equal(noC.legs[0].walkMin, 30);
+  // 名所どうしは、逆向きに歩いても同じ道のりを使う（C → B）
+  const back = retime(full, [full.stops[0], full.stops[2], full.stops[1]], start, "normal");
+  assert.equal(back.legs[2].distanceM, 3000);
+});
+
 test("説明文：1か所と、何か所かのとき", () => {
   const a = stop("A", 135.769), b = stop("B", 135.780);
   assert.match(storyOf(retime(route([a]), [a], start, "normal")).ja, /^1か所・約\d+分。Aをたずねます。$/);

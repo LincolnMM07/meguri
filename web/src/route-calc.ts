@@ -33,14 +33,22 @@ export function walkM(a: { lat: number; lon: number }, b: { lat: number; lon: nu
 /**
  * 名所の並びが変わったルートを、新しいルートとして作り直す（歩く時間・到着の目安・合計・説明文）。
  * start＝出発地点、pace＝歩く速さ（画面の状態は受け取るだけで、ここでは触らない）
+ * 前のルートにもあった区間（同じ2か所のあいだ）は、前の道のり（道のりの表や、道に沿った道順で出したもの）をそのまま使う。
+ * 新しくできた区間だけを「直線 × 1.3」の目安で出す
  */
 export function retime(r: api.Route, stops: api.Stop[], start: { lat: number; lon: number }, pace: string): api.Route {
   const kmh = { slow: 3.2, normal: 4.0, fast: 4.8 }[pace as "slow" | "normal" | "fast"] ?? 4.0;
+  const known = new Map<string, number>();
+  for (const l of r.legs) {
+    known.set(`${l.from}|${l.to}`, l.distanceM);
+    // 名所どうしは、向きが逆でも同じ道のり（出発地点からの区間は、向きを変えない）
+    if (l.from !== "start") known.set(`${l.to}|${l.from}`, l.distanceM);
+  }
   const legs: api.Leg[] = [];
   const out = stops.map((x) => ({ ...x }));
   let clock = 0, walkSum = 0, prev: { lat: number; lon: number; id?: string } = start;
   for (const s of out) {
-    const m = walkM(prev, s), w = (m / 1000 / kmh) * 60;
+    const m = known.get(`${prev.id ?? "start"}|${s.id}`) ?? walkM(prev, s), w = (m / 1000 / kmh) * 60;
     clock += w; walkSum += w;
     legs.push({ from: prev.id ?? "start", to: s.id, walkMin: Math.round(w), distanceM: Math.round(m) });
     s.arriveMin = Math.round(clock);
