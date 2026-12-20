@@ -187,14 +187,21 @@ fieldset.step:disabled .chip, fieldset.step:disabled input, fieldset.step:disabl
 .stops .stop:hover, .nearby .stop:hover { border-color: var(--accent); }
 /* スタンプの印：写真・説明の上に押す赤い丸。暗い写真の上でも見えるように、白い地にはっきりした朱色 */
 .stamp-host { position: relative; }
-.stamp-seal { position: absolute; top: 58px; right: 6px; z-index: 4; width: 132px; height: 132px; border-radius: 50%;
-  border: 6px double #d0161e; color: #d0161e; background: rgba(255, 250, 244, .93); display: grid; place-content: center; text-align: center;
+/* 赤と金：金色の外の輪（光沢）＋ 朱色の内の輪と文字 */
+.stamp-seal { position: absolute; top: 58px; right: 6px; z-index: 4; width: 136px; height: 136px; border-radius: 50%; overflow: hidden;
+  border: 7px solid transparent; color: #c8101a; display: grid; place-content: center; text-align: center;
+  background: radial-gradient(circle, #fffaf0 0 62%, #fff3d6 100%) padding-box,
+              conic-gradient(from 20deg, #b8860b, #ffe680, #d4a017, #fff2b0, #b8860b, #ffd700, #b8860b) border-box;
   transform: rotate(-14deg); font-weight: 900; line-height: 1.15; pointer-events: none;
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, .9), 0 6px 18px rgba(0, 0, 0, .35); }
-.stamp-seal::before { content: ""; position: absolute; inset: 7px; border-radius: 50%; border: 2px solid #d0161e; }
-.stamp-seal .seal-top { font-size: 15px; letter-spacing: .25em; }
-.stamp-seal .seal-name { font-size: 15px; line-height: 1.1; max-width: 104px; word-break: break-all; padding: 3px 4px; border-top: 2px solid #d0161e; border-bottom: 2px solid #d0161e; margin: 3px 8px; }
-.stamp-seal .seal-date { font-size: 12px; letter-spacing: .05em; }
+  box-shadow: 0 0 0 2px #8a6508, 0 6px 18px rgba(0, 0, 0, .38); }
+.stamp-seal::before { content: ""; position: absolute; inset: 5px; border-radius: 50%; border: 3px double #c8101a; }
+/* 金のつや（左上から右下へ光が走る） */
+.stamp-seal::after { content: ""; position: absolute; inset: -20%; background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, .85) 50%, transparent 60%);
+  transform: translateX(-120%); animation: stamp-shine 3.5s 1.2s ease-in-out infinite; }
+@keyframes stamp-shine { 0% { transform: translateX(-120%); } 30%, 100% { transform: translateX(120%); } }
+.stamp-seal .seal-top { font-size: 15px; letter-spacing: .25em; color: #a87b00; text-shadow: 0 1px 0 #fff; }
+.stamp-seal .seal-name { font-size: 15px; line-height: 1.1; max-width: 104px; word-break: break-all; padding: 3px 4px; border-top: 2px solid #d4a017; border-bottom: 2px solid #d4a017; margin: 3px 8px; }
+.stamp-seal .seal-date { font-size: 12px; letter-spacing: .05em; color: #a87b00; }
 /* 押す動き：大きく上から落ちてきて、ドンと押す → はね返る → 光る輪とインク・紙ふぶき */
 .stamp-seal.anim { animation: stamp-press 1s cubic-bezier(.22, .9, .3, 1.25) both; }
 @keyframes stamp-press {
@@ -225,8 +232,8 @@ fieldset.step:disabled .chip, fieldset.step:disabled input, fieldset.step:disabl
 }
 /* 「スタンプGET!」の帯 */
 .stamp-banner { position: absolute; left: 50%; top: 210px; z-index: 6; transform: translateX(-50%); pointer-events: none; white-space: nowrap;
-  background: linear-gradient(90deg, #b3121a, #e5322f, #b3121a); color: #fff; font-weight: 900; font-size: 20px; letter-spacing: .08em;
-  padding: 8px 22px; border-radius: 999px; box-shadow: 0 6px 16px rgba(0, 0, 0, .3); border: 2px solid #ffd54f;
+  background: linear-gradient(90deg, #a50d16, #e5322f, #a50d16); color: #fff6cc; text-shadow: 0 1px 2px rgba(0, 0, 0, .4); font-weight: 900; font-size: 20px; letter-spacing: .08em;
+  padding: 8px 22px; border-radius: 999px; box-shadow: 0 6px 16px rgba(0, 0, 0, .3); border: 3px solid #e8b923; outline: 2px solid #fff3b0; outline-offset: -6px;
   animation: stamp-banner 2.6s .6s ease-out both; }
 @keyframes stamp-banner {
   0% { transform: translateX(-50%) scale(.3); opacity: 0; }
@@ -237,4 +244,17 @@ fieldset.step:disabled .chip, fieldset.step:disabled input, fieldset.step:disabl
 }
 .stamp-host:has(.stamp-seal.anim) { animation: stamp-shake .45s .45s ease-out; }
 @keyframes stamp-shake { 0%, 100% { transform: none; } 20% { transform: translate(-3px, 5px); } 45% { transform: translate(3px, -2px); } 70% { transform: translate(-1px, 1px); } }
+/* 紙ふぶき：名所の画面の上から、赤・金・白の紙がひらひら落ちてくる */
+.confetti { position: absolute; inset: 0; overflow: hidden; z-index: 7; pointer-events: none; }
+.confetti i { position: absolute; top: -20px; left: var(--l); width: var(--w); height: calc(var(--w) * 1.6); background: var(--c); border-radius: 2px; opacity: 0;
+  animation: confetti-fall var(--d) var(--s) cubic-bezier(.3, .4, .5, 1) both; }
+.confetti i.gold { background: linear-gradient(135deg, #b8860b, #ffe680 45%, #d4a017 60%, #fff2b0); }
+@keyframes confetti-fall {
+  0% { transform: translate(0, 0) rotate(0) rotateY(0); opacity: 1; }
+  25% { transform: translate(var(--sx), 22vh) rotate(calc(var(--r) * .3)) rotateY(180deg); }
+  50% { transform: translate(calc(var(--sx) * -1), 44vh) rotate(calc(var(--r) * .6)) rotateY(360deg); }
+  85% { opacity: 1; }
+  100% { transform: translate(var(--sx), 75vh) rotate(var(--r)) rotateY(540deg); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .confetti { display: none; } .stamp-seal::after { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .stamp-seal.anim, .stamp-fx *, .stamp-banner, .stamp-host { animation-duration: .01s !important; animation-delay: 0s !important; } }
