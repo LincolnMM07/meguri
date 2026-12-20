@@ -345,6 +345,16 @@ export function createApp(db: pg.Pool, config: Config) {
     }
 
     const req = { start: { lat, lon }, minutes, pace, kinds: workKeys ? null : theme.kinds, tag: workKeys ? WORK_SEARCH_TAG : tag, historyBoost: theme.historyBoost, avoidCrowds: Boolean(body.avoidCrowds), first: startUsed?.id ?? firstReq };
+    // 「もっと見る」：歩ける範囲の外も含めて、テーマに合う名所を出発地点から近い順に返す（100km・200か所まで）。ルートは作らない
+    if (body.nearbyWide === true) {
+      const wide = (await db.query(
+        `SELECT ${CAND_COLS} FROM places p
+         WHERE p.status='active' AND p.kind <> 'roadside' AND ST_DWithin(p.geom, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography, 100000)
+         ORDER BY p.geom <-> ST_SetSRID(ST_MakePoint($1,$2),4326)::geography LIMIT 1000`,
+        [lon, lat],
+      )).rows.filter((r) => r.id !== startPlaceId).map(toCand);
+      return c.json({ nearby: nearbyList(wide, req, 200) });
+    }
     const routes = planRoutes(cands, req);
     // ルートに入らなかった名所を「＋追加」で選べるように、テーマに合う近くの名所（出発地点から近い順）
     const nearby = routes.length ? nearbyList(cands, req) : [];

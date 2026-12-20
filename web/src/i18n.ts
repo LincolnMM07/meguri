@@ -116,6 +116,8 @@ const dict = {
   openMaps: { ja: "Googleマップで道順を見る", en: "Open walking directions in Google Maps" },
   startLabel: { ja: "出発地点", en: "Start from" },
   showMore: { ja: "もっと見る（あと{n}件）", en: "Show more ({n} more)" },
+  nearbyMoreWide: { ja: "もっと見る（歩ける範囲の外の名所も出す）", en: "Show more (places beyond walking range)" },
+  nearbyNoneInReach: { ja: "選んだ時間で歩ける範囲には、ほかの名所がありません。", en: "No other places within walking range for the time you chose." },
   nearbyTitle: { ja: "近くのほかの名所（出発地点から近い順）", en: "Other places nearby (closest first)" },
   nearbyHint: { ja: "行きたい所があれば「＋追加」で、このルートに入れられます。", en: "Tap \"+ Add\" to put a place into this route." },
   addStop: { ja: "＋追加", en: "+ Add" },

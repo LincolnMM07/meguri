@@ -75,6 +75,10 @@ const state = {
   foodFocus: null as string | null,
   /** 「この近くの名所」を押した名所（近くの名所の一覧を、その名所から近い順に切りかえる） */
   nearFocus: null as string | null,
+  /** 近くの名所の一覧に出す数（「もっと見る」で12ずつ増やす） */
+  nearShow: 12,
+  /** 歩ける範囲の外の名所も読んだか（「もっと見る」で1回だけ読む） */
+  nearWide: false,
   /** スタンプを押した日（スタンプの印に出す） */
   stampDate: new Map<string, string>(),
   /** 次に名所の画面を出すとき、スタンプを押す動きを見せる名所 */
@@ -1027,6 +1031,24 @@ function renderRoute() {
     scrollPanelTo("#sec-nearby");
   }));
   document.querySelector("#near-all")?.addEventListener("click", () => { state.nearFocus = null; renderRoute(); scrollPanelTo("#sec-nearby"); });
+  // 近くの名所の「もっと見る」：読んである続きを出す。なければ、同じ条件で歩ける範囲の外の名所を読んで足す
+  document.querySelector<HTMLButtonElement>("#near-more")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const inRoute = new Set(r?.stops.map((s) => s.id) ?? []);
+    const shown = Math.min(state.nearby.filter((n) => !inRoute.has(n.id)).length, state.nearShow);
+    if (state.nearby.filter((n) => !inRoute.has(n.id)).length <= state.nearShow && !state.nearWide && lastPlanBody) {
+      btn.disabled = true; btn.textContent = t("making");
+      try {
+        const res = await api.planRoutes({ ...lastPlanBody, nearbyWide: true });
+        const have = new Set(state.nearby.map((n) => n.id));
+        state.nearby.push(...(res.nearby ?? []).filter((n) => !have.has(n.id)));
+        state.nearby.sort((a, b) => a.distanceM - b.distanceM);
+        state.nearWide = true;
+      } catch { toast(t("error")); btn.disabled = false; return; }
+    }
+    state.nearShow = shown + 12;
+    renderRoute();
+  });
   document.querySelector("#food-all")?.addEventListener("click", () => { state.foodFocus = null; renderRoute(); scrollPanelTo("#sec-food"); });
   // 「ルートに足せるもの」の案内：押すと、その一覧まで動かす
   el.querySelectorAll<HTMLButtonElement>(".jump").forEach((b) => b.addEventListener("click", () => {
@@ -1100,6 +1122,13 @@ function mapsLink(r: api.Route) {
   return `https://www.google.com/maps/dir/?${p}`;
 }
 
+/** 最後にルートを頼んだときの条件（近くの名所の「もっと見る」で、同じ条件のまま範囲を広げて聞き直すため） */
+let lastPlanBody: Parameters<typeof api.planRoutes>[0] | null = null;
+function planRemember(body: Parameters<typeof api.planRoutes>[0]) {
+  lastPlanBody = body;
+  return api.planRoutes(body);
+}
+
 /** 出発地点の仮の値を、地図の真ん中にいちばん近い駅にする（まだ決まっていないときだけ。決めたあとのルートは消さない） */
 function ensureStart() {
   if (state.start.key) return;
@@ -1121,7 +1150,7 @@ async function doPlan(f: HTMLFormElement) {
     // スキップ：作品の舞台から始める（サーバーが、その作品の舞台のうち、よく知られていて地図の真ん中に近い所を選ぶ）
     if (state.area === "work") {
       if (!form.work) { renderRoute(); return; }
-      const r = await api.planRoutes({ lat: map.getCenter().lat, lon: map.getCenter().lng, ...form, theme: "", startAt: "spot" });
+      const r = await planRemember({ lat: map.getCenter().lat, lon: map.getCenter().lng, ...form, theme: "", startAt: "spot" });
       state.suggest = []; state.suggestTitle = null;
       // スキップしたときは「出発地点の近くに…がない」ではなく、作品の舞台から始めることと、駅・バス停から歩けることを伝える
       if (r.startUsed && r.routes.length) r.notice = {
@@ -1132,7 +1161,7 @@ async function doPlan(f: HTMLFormElement) {
     if (state.area === "nation") {
       if (form.work) {
         // 作品名のときは、その作品の場所から作る（サーバーが、地図の真ん中にいちばん近い作品の場所を選ぶ）
-        const r = await api.planRoutes({ lat: map.getCenter().lat, lon: map.getCenter().lng, ...form, startAt: "spot" });
+        const r = await planRemember({ lat: map.getCenter().lat, lon: map.getCenter().lng, ...form, startAt: "spot" });
         state.suggest = []; state.suggestTitle = null;
         applyResult(r); return;
       }
@@ -1147,7 +1176,7 @@ async function doPlan(f: HTMLFormElement) {
     const c = map.getCenter();
     const where = state.area === "place" ? { lat: state.start.lat, lon: state.start.lon, startPlaceId: null, startAt: "spot" as const }
       : { lat: state.start.lat, lon: state.start.lon, startPlaceId: state.start.placeId ?? null, firstPlaceId: state.area === "exact" ? state.firstId : null };
-    applyResult(await api.planRoutes({ ...where, ...form }));
+    applyResult(await planRemember({ ...where, ...form }));
   } catch { toast(t("error")); renderRoute(); }
 }
 
@@ -1159,6 +1188,7 @@ function applyResult(res: Awaited<ReturnType<typeof api.planRoutes>>) {
   if (res.startUsed) { setStart("spot", res.startUsed.lat, res.startUsed.lon, { ja: res.startUsed.name_ja, en: res.startUsed.name_en ?? res.startUsed.name_ja }, false); state.firstId = res.startUsed.id; }
   state.area = area === "nation" && res.startUsed ? "place" : area;
   state.routes = res.routes; state.activeRoute = 0; state.nearby = res.nearby ?? []; state.foodFocus = null; state.nearFocus = null;
+  state.nearShow = 12; state.nearWide = false;
   state.routeNotice = res.notice; state.routeEstimate = res.estimate; state.suggest = res.suggest ?? []; state.suggestTitle = null;
   if (!res.routes.length && !res.outOfArea && !res.notice) toast(t("noRoute"));
   drawRoute();
@@ -1289,7 +1319,8 @@ function jumpBarHtml(r: api.Route): string {
   const nFood = Math.min((foodCache.get(foodKey(r)) ?? []).filter((x) => !inRoute.has(x.id)).length, 12);
   const nStops = r.legs[0]?.walkMin === 0 ? stopsNear.get(r)?.length ?? 0 : 0;
   const items = [
-    nNear ? `<button class="jump" data-to="sec-nearby" type="button">📍 ${esc(t("jumpNearby"))} <b>${nNear}</b></button>` : "",
+    // 歩ける範囲に名所がなくても、「もっと見る」で範囲の外を出せるので、案内は出す
+    nNear || (!state.nearWide && lastPlanBody) ? `<button class="jump" data-to="sec-nearby" type="button">📍 ${esc(t("jumpNearby"))}${nNear ? ` <b>${nNear}</b>` : ""}</button>` : "",
     nFood ? `<button class="jump" data-to="sec-food" type="button">🍴 ${esc(t("jumpFood"))} <b>${nFood}</b></button>` : "",
     nStops ? `<button class="jump" data-to="sec-stops" type="button">🚉 ${esc(t("jumpStops"))} <b>${nStops}</b></button>` : "",
   ].filter(Boolean);
@@ -1306,8 +1337,14 @@ function nearbyHtml(r: api.Route): string {
   // 名所を選んだときは、その名所から近い順（直線の距離）
   const list = (focus
     ? all.map((n) => ({ ...n, distanceM: Math.round(metersTo(focus, n)) })).sort((a, b) => a.distanceM - b.distanceM)
-    : all).slice(0, 12);
-  if (!list.length) return "";
+    : all).slice(0, state.nearShow);
+  // 「もっと見る」：読んである分の続き（12ずつ）。読み終えたら、歩ける範囲の外の名所を1回だけ読む
+  const left = all.length - list.length;
+  const canWide = !state.nearWide && lastPlanBody !== null;
+  const moreBtn = left > 0
+    ? `<button class="more-hits" id="near-more" type="button">${esc(t("showMore", { n: left }))}</button>`
+    : canWide ? `<button class="more-hits" id="near-more" type="button">${esc(t("nearbyMoreWide"))}</button>` : "";
+  if (!list.length && !moreBtn) return "";
   const title = focus ? t("nearbyOf", { name: nameOf(focus) }) : t("nearbyTitle");
   return `<div class="nearby" id="sec-nearby"><h4>📍 ${esc(title)}</h4>
     ${focus ? `<button class="link" id="near-all" type="button">${esc(t("nearbyAll"))}</button>` : ""}
@@ -1315,7 +1352,8 @@ function nearbyHtml(r: api.Route): string {
     <li><button class="stop nb-name" data-id="${n.id}" type="button"><b>${esc(nameOf(n))}</b>
       <small>${esc(t(`kind_${n.kind}` as Key))} ・ ${esc(t(focus ? "foodFromStop" : "fromStartM"))} ${dist(n.distanceM)}${n.known ? ` ・ <span class="badge">★ ${esc(t("knownBadge"))}</span>` : ""}</small>
       <span class="see-more">${esc(t("seeDetail"))} ›</span></button>
-      <button class="btn add-stop" data-id="${n.id}" type="button">${esc(t("addStop"))}</button></li>`).join("")}</ul></div>`;
+      <button class="btn add-stop" data-id="${n.id}" type="button">${esc(t("addStop"))}</button></li>`).join("")}</ul>
+    ${!list.length ? `<p class="muted small">${esc(t("nearbyNoneInReach"))}</p>` : ""}${moreBtn}</div>`;
 }
 
 /** 案の説明文（サーバーの texts と同じ書き方。「＋追加」で名所が変わったときに作り直す） */
