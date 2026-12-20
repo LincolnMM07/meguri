@@ -270,9 +270,21 @@ function stampSeal(s: { name_ja: string; name_en: string | null; id: string }, a
   const name = nameOf(s);
   return `<div class="stamp-seal ${anim ? "anim" : ""}" aria-label="${esc(t("stampDone"))}">
     <span class="seal-top">めぐり</span>
-    <span class="seal-name">${esc(name.length > 8 ? `${name.slice(0, 7)}…` : name)}</span>
+    <span class="seal-name">${esc(name.length > 12 ? `${name.slice(0, 11)}…` : name)}</span>
     <span class="seal-date">${date.getFullYear()}.${date.getMonth() + 1}.${date.getDate()}</span>
-  </div>${anim ? `<div class="stamp-ink"></div>` : ""}`;
+  </div>${anim ? stampFx() : ""}`;
+}
+
+/** 押した瞬間の飾り：光る輪・インクのにじみ・紙ふぶき・「スタンプGET!」の帯 */
+function stampFx() {
+  const colors = ["#d0161e", "#ffcf33", "#ff7a59", "#3fa34d", "#2f7de1", "#e5322f"];
+  const bits = Array.from({ length: 22 }, (_, i) => {
+    const a = (i / 22) * Math.PI * 2 + Math.random() * 0.3, d = 90 + Math.random() * 70;
+    const star = i % 4 === 0;
+    return `<span class="bit${star ? " star" : ""}" style="--c:${colors[i % colors.length]};--x:${Math.round(Math.cos(a) * d)}px;--y:${Math.round(Math.sin(a) * d)}px;--r:${Math.round(Math.random() * 720 - 360)}deg">${star ? "★" : ""}</span>`;
+  }).join("");
+  return `<div class="stamp-fx"><span class="ink"></span><span class="ring"></span><span class="ring r2"></span>${bits}</div>
+    <div class="stamp-banner">🎉 ${esc(t("stampGet"))}</div>`;
 }
 
 /** 自動スタンプの距離（サーバーの決まりと同じ 50m） */
