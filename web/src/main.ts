@@ -73,9 +73,10 @@ const state = {
   /**
    * どこをめぐるか（①）：none＝まだ決めていない、nation＝全国から選ぶ（②に合う場所を人気の順に出す）、
    * place＝その地域の名所から始める（作品の場所から始めたときなど）、gps＝現在地から歩く、
-   * exact＝選んだ駅・地名・名所から歩く（探した候補・名所の「ここから出発」・一覧から選んだとき）
+   * exact＝選んだ駅・地名・名所から歩く（探した候補・名所の「ここから出発」・一覧から選んだとき）、
+   * work＝スキップ（場所が分からない作品の舞台めぐり。②の作品の舞台から始める）
    */
-  area: "none" as "none" | "nation" | "place" | "gps" | "exact",
+  area: "none" as "none" | "nation" | "work" | "place" | "gps" | "exact",
   /** 必ず1番目に寄る名所（一覧から選んだ場所など） */
   firstId: null as string | null,
 };
@@ -621,6 +622,17 @@ const themeOption = (th: { value: string; label: Key }) =>
  */
 const MIN_WORK_SPOTS = 3;
 const WORK_TYPES = ["anime", "game", "film", "drama", "movie", "literature", "stage"] as const;
+/** スキップのときの作品の一覧（種類ごと。舞台の数つき）。選ぶと作品名として使う */
+function workPickOptions(): string {
+  const lang = getLang();
+  const groups = WORK_TYPES.map((type) => {
+    const ws = (state.meta?.works ?? []).filter((w) => w.type === type && w.n >= 1).sort((a, b) => b.n - a.n);
+    if (!ws.length) return "";
+    return `<optgroup label="${esc(t(`theme_${type}_all` as Key))}">${ws.map((w) => `<option value="${esc(w.ja)}" ${w.ja === form.work ? "selected" : ""}>${esc((lang === "en" ? w.en : null) ?? w.ja)}（${w.n}）</option>`).join("")}</optgroup>`;
+  }).join("");
+  return `<option value="">${esc(t("workPickNone"))}</option>${groups}`;
+}
+
 function workThemeOptions(): string {
   // 作品ごと・種類ごとの数は、倉庫全体から数えたもの（meta.json）を使う。見ている範囲だけでは数えない
   const byWork = new Map((state.meta?.works ?? []).map((w) => [w.key, w]));
@@ -663,6 +675,7 @@ function areaLabel(): string {
   // まだ決めていない：欄に書いているときは「候補から選んで」と案内する（書いただけでは決まらない）
   if (state.area === "none") return geoText.trim() ? t("area_pickHint") : t("area_none");
   if (state.area === "nation") return t("area_nation");
+  if (state.area === "work") return t("area_work");
   if (state.area === "gps") return t("area_gps");
   if (state.area === "exact" && !state.firstId && state.start.name) return `${state.start.name[lang]}${t("walkFrom")}`;
   return state.start.name ? `${state.start.name[lang]}${state.area === "place" ? t("around") : ""}` : t("area_none");
@@ -685,6 +698,7 @@ function renderRoute() {
       <div class="chips">
         <button type="button" class="chip ${state.area === "gps" ? "on" : ""}" data-area="gps">📍 ${esc(t("area_gps"))}</button>
         <button type="button" class="chip ${state.area === "nation" ? "on" : ""}" data-area="nation">🗾 ${esc(t("area_nationChip"))}</button>
+        <button type="button" class="chip ${state.area === "work" ? "on" : ""}" data-area="work">⏭ ${esc(t("area_workChip"))}</button>
       </div>
       <div class="geo-row"><input id="geo-q" type="search" maxlength="80" value="${esc(geoText)}" placeholder="${esc(t("areaHint"))}"/><button class="btn ghost" id="geo-btn" type="button">${esc(t("geoSearch"))}</button></div>
       <div id="geo-results"></div>
@@ -694,6 +708,8 @@ function renderRoute() {
       <h3 class="q">${esc(t("q_what"))}</h3>
       <p class="step-lock" ${ok.where ? "hidden" : ""}>${esc(t("lock_where"))}</p>
       <input type="hidden" name="theme" value="${esc(form.theme)}"/>
+      ${state.area === "work" ? `<p class="muted small">${esc(t("workPickHint"))}</p><select id="work-pick">${workPickOptions()}</select>` : ""}
+      <div ${state.area === "work" ? "hidden" : ""}>
       <div class="chips">${QUICK_THEMES.filter((x) => themeCount(x.value) >= MIN_THEME_SPOTS).map((x) =>
         `<button type="button" class="chip ${chosen.what && !form.work && x.value === form.theme ? "on" : ""}" data-theme="${esc(x.value)}">${esc(t(x.label))}</button>`).join("")}</div>
       <details class="more" ${chosen.what && moreSelected && !form.work ? "open" : ""}><summary>${esc(t("moreThemes"))}</summary>
@@ -703,6 +719,7 @@ function renderRoute() {
           return g.group ? `<optgroup label="${esc(t(g.group))}">${items.map(themeOption).join("")}</optgroup>` : items.map(themeOption).join("");
         }).join("")}${workThemeOptions()}</select>
       </details>
+      </div>
       <input name="work" type="search" maxlength="60" value="${esc(form.work)}" placeholder="${esc(t("workNameHint2"))}"/>
       </fieldset>
 
@@ -742,6 +759,7 @@ function renderRoute() {
           : `<p class="muted small">⚠ ${esc(state.routeEstimate?.[lang] ?? "")}</p>`}
         <a class="btn ghost wide" target="_blank" rel="noopener" href="${esc(mapsLink(r))}">${esc(t("openMaps"))}</a>
         ${form.work && r.stops.length < 3 ? `<button class="btn ghost wide" id="btn-addnear" type="button">➕ ${esc(t("addNearby"))}</button>` : ""}
+        ${stopsNearHtml(r)}
         ${nearbyHtml(r)}
       </div>` : ""}` : ""}`;
   const f = $("#route-form") as HTMLFormElement;
@@ -752,6 +770,8 @@ function renderRoute() {
     saveForm(f);
     geoText = "";
     if (b.dataset.area === "nation") { state.area = "nation"; state.firstId = null; renderRoute(); return; }
+    // スキップ：場所は選ばず、②の作品の舞台から始める（②は作品名だけ）
+    if (b.dataset.area === "work") { state.area = "work"; state.firstId = null; form.theme = ""; chosen.what = !!form.work; renderRoute(); return; }
     // 現在地：すでに GPS を追っているなら、その現在地を使う（ボタンを押すと追跡が止まってしまうので）
     const watching = (geolocate as unknown as { _watchState?: string })._watchState !== "OFF";
     if (watching && state.me && !state.manualStart) { useGpsStart(state.me.lat, state.me.lon, state.meAcc); return; }
@@ -768,6 +788,14 @@ function renderRoute() {
     const v = (e.target as HTMLSelectElement).value;
     setHidden("theme", v); (f.querySelector("input[name=work]") as HTMLInputElement).value = "";
     chosen.what = v !== "";
+    saveForm(f); renderRoute();
+  });
+  // スキップのとき：作品の一覧から選ぶと、作品名の欄に入る（②が決まる）
+  document.querySelector<HTMLSelectElement>("#work-pick")?.addEventListener("change", (e) => {
+    const v = (e.target as HTMLSelectElement).value;
+    if (!v) return;
+    (f.querySelector("input[name=work]") as HTMLInputElement).value = v;
+    chosen.what = true;
     saveForm(f); renderRoute();
   });
   // 作品名を書いたら、②は決まり（書いているあいだは描き直さず、次の問いとボタンだけ押せるようにする）
@@ -841,6 +869,15 @@ function renderRoute() {
     drawRoute(); renderRoute();
     el.scrollTop = 0;
   });
+  el.querySelectorAll<HTMLButtonElement>(".from-stop").forEach((b) => b.addEventListener("click", () => {
+    const x = stopsNear.get(r!)?.[Number(b.dataset.i)];
+    if (!x) return;
+    // その駅・バス停から歩くルートに作り直す（②の作品・テーマと③の時間はそのまま）
+    state.area = "exact"; state.firstId = null; geoText = "";
+    setStart("spot", x.lat, x.lon, { ja: stopName(x, "ja"), en: stopName(x, "en") }, false);
+    renderRoute();
+    doPlan($("#route-form") as HTMLFormElement);
+  }));
   el.querySelectorAll<HTMLButtonElement>(".remove-stop").forEach((b) => b.addEventListener("click", () => { if (r) removeStop(r, b.dataset.id!); }));
   el.querySelectorAll<HTMLButtonElement>(".add-stop").forEach((b) => b.addEventListener("click", () => {
     const x = state.nearby.find((n) => n.id === b.dataset.id);
@@ -922,6 +959,17 @@ async function doPlan(f: HTMLFormElement) {
     const ok = stepOk();
     if (!ok.where || !ok.what || !ok.time) { renderRoute(); return; }
     // 全国から選ぶ：②に合う場所を、全国から人気の順に出す（押すと、そこから始まるルートを作る）
+    // スキップ：作品の舞台から始める（サーバーが、その作品の舞台のうち、よく知られていて地図の真ん中に近い所を選ぶ）
+    if (state.area === "work") {
+      if (!form.work) { renderRoute(); return; }
+      const r = await api.planRoutes({ lat: map.getCenter().lat, lon: map.getCenter().lng, ...form, theme: "", startAt: "spot" });
+      state.suggest = []; state.suggestTitle = null;
+      // スキップしたときは「出発地点の近くに…がない」ではなく、作品の舞台から始めることと、駅・バス停から歩けることを伝える
+      if (r.startUsed && r.routes.length) r.notice = {
+        ja: `「${form.work}」の舞台「${r.startUsed.name_ja}」から始めます。下の「近くの駅・バス停から歩く」で、駅やバス停から歩くルートにもできます。`,
+        en: `Starts at ${r.startUsed.name_en ?? r.startUsed.name_ja}, a location of "${form.work}". You can also start from a nearby station or bus stop below.` };
+      applyResult(r); return;
+    }
     if (state.area === "nation") {
       if (form.work) {
         // 作品名のときは、その作品の場所から作る（サーバーが、地図の真ん中にいちばん近い作品の場所を選ぶ）
@@ -961,6 +1009,42 @@ function applyResult(res: Awaited<ReturnType<typeof api.planRoutes>>) {
     if (first) map.easeTo({ center: [first.lon, first.lat], zoom: Math.max(map.getZoom(), 14), duration: 600 });
     $("#route-result")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
+}
+
+/** ルートの近くの駅・バス停（ルートごとに1回だけ聞く）。同じ駅前の「1番乗り場」「2番乗り場」は1つにまとめる */
+const stopsNear = new WeakMap<api.Route, api.StopNear[]>();
+const stopsAsked = new WeakSet<api.Route>();
+const stopName = (x: api.StopNear, lang: "ja" | "en") =>
+  lang === "en" ? `${x.name_en ?? x.name}${x.kind === "station" && !/station$/i.test(x.name_en ?? "") ? " Station" : ""}` : `${x.name}${x.kind === "station" && !x.name.endsWith("駅") ? "駅" : ""}`;
+async function loadStopsNear(r: api.Route) {
+  if (stopsAsked.has(r)) return;
+  stopsAsked.add(r);
+  try {
+    const { stops } = await api.stopsNear(r.stops.slice(0, 16).map((s) => [s.lat, s.lon]));
+    const seen = new Set<string>();
+    const list = (stops ?? []).filter((x) => {
+      const key = `${x.kind}:${x.name.replace(/[0-9０-９]+番?(乗り場|のりば|乗場)$/, "")}`;
+      if (seen.has(key)) return false;
+      seen.add(key); return true;
+    });
+    stopsNear.set(r, list);
+    if (state.routes[state.activeRoute] === r && list.length) renderRoute();
+  } catch { /* 取れなければ出さない */ }
+}
+/**
+ * 「このルートの近くの駅・バス停から歩く」：作品の舞台や名所から始めたルート（歩く時間 0 分で始まる）にだけ出す。
+ * 駅・地名・現在地から始めたルートには、もう出発地点があるので出さない
+ */
+function stopsNearHtml(r: api.Route): string {
+  if (r.legs[0]?.walkMin !== 0) return "";
+  const list = stopsNear.get(r);
+  if (!list) { loadStopsNear(r); return ""; }
+  if (!list.length) return "";
+  const lang = getLang();
+  const dist = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10}m` : `${(m / 1000).toFixed(1)}km`);
+  return `<div class="nearby stops-near"><h4>${esc(t("stopsNearTitle"))}</h4><p class="muted small">${esc(t("stopsNearHint"))}</p><ul>${list.map((x, i) => `
+    <li><span class="nb-name"><b>${x.kind === "station" ? "🚉" : "🚌"} ${esc(stopName(x, lang))}</b><small>${esc(t("stopsNearDist"))} ${dist(x.m)}</small></span>
+      <button class="btn ghost from-stop" data-i="${i}" type="button">${esc(t("walkFromHere"))}</button></li>`).join("")}</ul></div>`;
 }
 
 /** ルートの下に出す、まだ入っていない近くの名所（近い順に12か所まで） */

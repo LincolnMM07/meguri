@@ -83,6 +83,12 @@ test("王道はよく知られている半分、穴場は残りの半分から�
   assert.ok(routes[1].stops.every((s) => !known.has(s.id)));
 });
 
+test("合う名所が少ない（作品の舞台など）ときは、王道で全部をめぐる", () => {
+  const two = cands.slice(0, 2);
+  const routes = planRoutes(two, { start, minutes: 600, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: false });
+  assert.equal(routes[0].stops.length, 2);
+});
+
 test("近くの名所の一覧は、出発地点から近い順で、よく知られている印が付く", () => {
   const list = nearbyList(cands, { start, minutes: 180, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: false });
   assert.equal(list[0].id, "Q2");

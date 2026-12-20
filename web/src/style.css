@@ -162,3 +162,6 @@ fieldset.step:disabled .chip, fieldset.step:disabled input, fieldset.step:disabl
 .nearby .badge { color: #b8860b; font-weight: 600; }
 .remove-stop { border: 0; background: none; color: #888; font-size: 12px; cursor: pointer; margin-left: 6px; padding: 2px 4px; }
 .remove-stop:hover { color: var(--accent); }
+.stops-near .nb-name b, .stops-near .nb-name small { display: block; }
+.stops-near .nb-name small { color: #777; }
+.stops-near .from-stop { flex: none; padding: 6px 10px; font-size: 13px; }

@@ -77,6 +77,10 @@ export const planRoutes = (body: { lat: number; lon: number; minutes: number; pa
     startUsed?: { id: string; name_ja: string; name_en: string | null; lat: number; lon: number } | null;
   }>("/routes", body);
 export type Suggest = { id: string; name_ja: string; name_en: string | null; lat: number; lon: number; km: number | null };
+/** ルートの近くの駅・バス停（名所にいちばん近い順。m＝いちばん近い名所までの距離） */
+export type StopNear = { kind: "station" | "bus"; name: string; name_en: string | null; lat: number; lon: number; m: number };
+export const stopsNear = (pts: Array<[number, number]>) =>
+  fetch(`/api/stops-near?${new URLSearchParams({ pts: pts.map((p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(";") })}`).then(json<{ stops: StopNear[] }>);
 export const themeTop = (theme: string) =>
   fetch(`/api/theme-top?${new URLSearchParams({ theme })}`).then(json<{ results: Array<{ id: string; name_ja: string; name_en: string | null; kind: string; lat: number; lon: number }> }>);
 export const checkin = (body: { deviceId: string; placeId: string; lat: number; lon: number }) =>

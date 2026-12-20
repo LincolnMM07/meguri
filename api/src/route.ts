@@ -73,10 +73,15 @@ export function splitByFame(pool: Candidate[]) {
   return { known: sorted.slice(0, half), quiet: sorted.slice(half), knownIds: new Set(sorted.slice(0, half).map((c) => c.id)) };
 }
 
+/** 合う名所がこれより少ないとき（作品の舞台など）は、王道・ゆったりで全部を使う。半分に分けると1〜2か所のルートになってしまうため */
+export const SMALL_POOL = 6;
+
 /** 案ごとに使う名所。混雑を避けるときは、王道・ゆったりから、いちばん知られている 1/4 を外す */
 function poolFor(cands: Candidate[], req: RouteRequest, variant: Variant): Candidate[] {
-  const { known, quiet } = splitByFame(themePool(cands, req));
+  const pool = themePool(cands, req);
+  const { known, quiet } = splitByFame(pool);
   if (variant === "hidden") return quiet;
+  if (pool.length < SMALL_POOL) return pool;
   return req.avoidCrowds ? known.slice(Math.floor(known.length / 2)).concat(quiet.slice(0, Math.floor(known.length / 2))) : known;
 }
 

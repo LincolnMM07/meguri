@@ -118,6 +118,29 @@ export function createApp(db: pg.Pool, config: Config) {
   });
 
   // テーマ（または作品名）に合う場所を、全国から人気の順に 20か所（旅の前に、行き先を選ぶため）
+  /**
+   * ルートの近くの駅・バス停（ルートの名所のどれかから 1.5km 以内）。名所にいちばん近い順に、駅 3か所・バス停 5か所まで。
+   * 作品の舞台から始めたルートで、「近くの駅・バス停から歩く」を選べるようにするため
+   */
+  app.get("/stops-near", async (c) => {
+    const raw = String(c.req.query("pts") ?? "");
+    const pts = raw.split(";").map((p) => p.split(",").map(Number)).filter((p) => p.length === 2 && isLat(p[0]) && isLon(p[1]));
+    if (pts.length < 1 || pts.length > 16 || pts.length !== raw.split(";").length) return c.json({ error: "bad" }, 400);
+    const { rows } = await db.query(
+      `WITH r AS (SELECT ST_Collect(ST_SetSRID(ST_MakePoint(lon, lat), 4326))::geography AS g
+                  FROM unnest($1::float8[], $2::float8[]) AS t(lat, lon)),
+            near AS (
+              SELECT s.kind, s.name, s.name_en, ST_Y(s.geom::geometry) AS lat, ST_X(s.geom::geometry) AS lon,
+                     round(ST_Distance(s.geom, r.g))::int AS m,
+                     row_number() OVER (PARTITION BY s.kind ORDER BY ST_Distance(s.geom, r.g)) AS n
+              FROM stops s, r WHERE ST_DWithin(s.geom, r.g, 1500))
+       SELECT kind, name, name_en, lat, lon, m FROM near
+       WHERE (kind = 'station' AND n <= 3) OR (kind = 'bus' AND n <= 5) ORDER BY kind DESC, m`,
+      [pts.map((p) => p[0]), pts.map((p) => p[1])],
+    );
+    return c.json({ stops: rows });
+  });
+
   app.get("/theme-top", async (c) => {
     const themeText = String(c.req.query("theme") ?? "").slice(0, 100);
     const rawTag = themeText.startsWith("tag:") ? themeText.slice(4) : "";
