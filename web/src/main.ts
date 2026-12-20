@@ -79,6 +79,8 @@ const state = {
   stampDate: new Map<string, string>(),
   /** 次に名所の画面を出すとき、スタンプを押す動きを見せる名所 */
   stampAnim: null as string | null,
+  /** テスト用の現在地（地図タップや meguriTest.setMe）を使っているとき。スタンプは画面に出すだけで、記録しない */
+  testLoc: false,
   suggestTitle: null as api.Bilingual | null,
   /**
    * どこをめぐるか（①）：none＝まだ決めていない、nation＝全国から選ぶ（②に合う場所を人気の順に出す）、
@@ -247,6 +249,7 @@ function nearestStart(lat: number, lon: number) {
 function setMe(lat: number, lon: number) {
   state.me = { lat, lon };
   state.meAcc = 0; // 手で決めた現在地なので、誤差はない
+  state.testLoc = true;
   state.manualStart = true;
   // GPS の追跡が動いていると、地図が本当の現在地に引き戻されるので止める（現在地ボタンでまた始められる）
   if ((geolocate as unknown as { _watchState?: string })._watchState !== "OFF") geolocate.trigger();
@@ -315,6 +318,7 @@ async function autoStamp() {
   const targets: Array<{ id: string; lat: number; lon: number; name_ja: string; name_en: string | null }> = [...(r?.stops ?? []), ...(open ? [open] : [])];
   for (const s of targets) {
     if (!/^Q\d+$/.test(s.id) || state.stamped.has(s.id) || stamping.has(s.id) || metersTo(me, s) > AUTO_STAMP_M) continue;
+    if (state.testLoc) { toast(t("stampTest", { name: nameOf(s) })); gotStamp(s.id, s); renderRoute(); continue; }
     stamping.add(s.id);
     try {
       const res = await api.checkin({ deviceId: api.deviceId(), placeId: s.id, lat: me.lat, lon: me.lon });
@@ -646,6 +650,11 @@ function renderSpot() {
 
 async function doCheckin(placeId: string) {
   if (!state.me) { toast(t("needLocation")); geolocate.trigger(); return; }
+  if (state.testLoc) {
+    const s = state.spots.get(placeId);
+    if (s && metersTo(state.me, s) > AUTO_STAMP_M) { toast(t("stampFar", { d: Math.round(metersTo(state.me, s)), r: AUTO_STAMP_M })); return; }
+    toast(t("stampTest", { name: s ? nameOf(s) : "" })); gotStamp(placeId); return;
+  }
   try {
     const r = await api.checkin({ deviceId: api.deviceId(), placeId, lat: state.me.lat, lon: state.me.lon });
     if (r.error) toast(r.error);
