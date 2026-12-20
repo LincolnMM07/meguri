@@ -1,0 +1,24 @@
+# GitHub に送るたびに、型の確かめとテストを自動で流す
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: 型の確かめ
+        run: npm run typecheck
+      - name: テスト（ルートの計算・解説の文・聖地の登録）
+        run: |
+          npm test -w api
+          npm test -w ingest
+      - name: 画面を組み立てる
+        run: npm run build -w web

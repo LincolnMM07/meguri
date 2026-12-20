@@ -1,5 +1,7 @@
 # Meguri（めぐり）
 
+[![check](https://github.com/LincolnMM07/meguri/actions/workflows/check.yml/badge.svg)](https://github.com/LincolnMM07/meguri/actions/workflows/check.yml)
+
 **日本全国の名所を、歩いてめぐるための地図アプリ**です。
 テーマ（お寺・神社・世界遺産・アニメの舞台など）と使える時間を選ぶと、歩いて回るルートを3案作ります。名所では、その場所の歴史の事実を日本語と英語で読めます。名所に近づくと、スタンプを押せます。
 
@@ -95,7 +97,7 @@ flowchart LR
 - 人気：日本語版 Wikipedia で、この60日に記事が読まれた回数（MediaWiki API の pageviews を50件ずつ）。数十〜数十万と幅が広いので、対数にして 0〜100 にそろえる。最近の回数なので、紅葉の季節やニュースで上下する。地図のデータを取り直すときに、これも取り直す
   - はじめは「Wikipedia が何言語にあるか」を使っていたが、地方の町では有名な観光地もほかの名所もほとんど同じ点数になり（長浜駅のまわりは 15か所中13か所が同じ）、「人気の場所」が近い順になってしまったので変えた
 
-テスト：[api/src/route.test.ts](api/src/route.test.ts)・[api/src/userspots.test.ts](api/src/userspots.test.ts)（`npm test -w api`）
+テスト：[api/src/route.test.ts](api/src/route.test.ts)・[api/src/userspots.test.ts](api/src/userspots.test.ts)（`npm test -w api`）。GitHub に送るたびに、型の確かめ・テスト・画面の組み立てを自動で流す（[.github/workflows/check.yml](.github/workflows/check.yml)）
 
 ---
 
