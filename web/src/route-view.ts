@@ -107,8 +107,9 @@ export function renderRoute() {
       <input type="hidden" name="minutes" value="${form.minutes}"/>
       <div class="chips">${TIME_CHOICES.map((m) => `<button type="button" class="chip ${chosen.time && m === form.minutes ? "on" : ""}" data-min="${m}">${esc(timeLabel(m))}</button>`).join("")}</div>
       <details class="more"><summary>${esc(t("detailSettings"))}：${esc(t(`pace_${form.pace}` as Key))}</summary>
-        <label>${esc(t("pace"))}<select name="pace">${["slow", "normal", "fast"].map((p) =>
-          `<option value="${p}" ${p === form.pace ? "selected" : ""}>${esc(t(`pace_${p}` as Key))}</option>`).join("")}</select></label>
+        <p class="small">${esc(t("pace"))}</p>
+        <div class="chips pace-chips">${["slow", "normal", "fast"].map((p) =>
+          `<button type="button" class="chip ${p === form.pace ? "on" : ""}" data-pace="${p}" aria-pressed="${p === form.pace}">${esc(t(`pace_${p}` as Key))}</button>`).join("")}</div>
         <label class="check"><input type="checkbox" name="avoidCrowds" ${form.avoidCrowds ? "checked" : ""}/> ${esc(t("avoidCrowds"))}</label>
       </details>
       </fieldset>
@@ -194,6 +195,13 @@ export function renderRoute() {
   });
   // 何時間？
   f.querySelectorAll<HTMLButtonElement>("[data-min]").forEach((b) => b.addEventListener("click", () => { setHidden("minutes", b.dataset.min!); chosen.time = true; saveForm(f); renderRoute(); }));
+  // 歩くペース：ボタンで選ぶ（キーボードの矢印で、知らないうちに変わらないように、選択欄は使わない）
+  f.querySelectorAll<HTMLButtonElement>("[data-pace]").forEach((b) => b.addEventListener("click", () => {
+    saveForm(f);
+    const p = b.dataset.pace;
+    if (p === "slow" || p === "normal" || p === "fast") form.pace = p;
+    renderRoute();
+  }));
   // 地名・駅・名所で探す：めぐりの名所（すぐ出る）と、住所・地名（OpenStreetMap）の両方から
   const geoRun = async () => {
     const q = ($("#geo-q") as HTMLInputElement).value.trim();
@@ -354,9 +362,6 @@ export function saveForm(f: HTMLFormElement) {
   form.theme = String(fd.get("theme") ?? "");
   form.work = String(fd.get("work") ?? "").trim();
   form.minutes = Number(fd.get("minutes"));
-  // ③の欄が無効のとき（まだ選んでいないとき）は、ペースの値が FormData に入らないので、前の値を残す
-  const pace = fd.get("pace");
-  if (pace === "slow" || pace === "normal" || pace === "fast") form.pace = pace;
   form.avoidCrowds = fd.get("avoidCrowds") === "on";
 }
 
