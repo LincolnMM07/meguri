@@ -205,7 +205,7 @@ export function createApp(db: pg.Pool, config: Config) {
         routes: [],
         notice: theme.unsupported === "anime"
           ? { ja: "アニメの聖地めぐりは、まだ準備中です。「テーマ」の一覧から選んでください。", en: "Anime locations are not available yet. Please choose from the theme list." }
-          : { ja: "このテーマに合うスポットは、まだありません。「テーマ」の一覧から選んでください。", en: "No places match this theme yet. Please choose from the theme list." },
+          : { ja: "このテーマに合う名所は、まだありません。「テーマ」の一覧から選んでください。", en: "No places match this theme yet. Please choose from the theme list." },
         estimate: null,
       });
     }
@@ -338,12 +338,12 @@ export function createApp(db: pg.Pool, config: Config) {
         ? workNotice ?? { ja: `「${workText}」の舞台・ロケ地をめぐります。出典は各スポットの「事実」から開けます。`, en: `Visiting the places of "${workText}". Open the source from "Facts" on each place.` }
         : routes.length === 0 && (theme.kinds || tag || workKeys)
         ? suggest.length
-          ? { ja: "出発地点から歩ける範囲に、このテーマに合うスポットがありませんでした。下の、近い順の場所を押すと、そこから始まるルートを作ります。", en: "No matching places within walking range. Tap one of the nearest places below to start a route there." }
-          : { ja: "出発地点から歩ける範囲に、このテーマに合うスポットが足りませんでした。出発地点か時間を変えてみてください。", en: "Not enough places for this theme within walking range. Try another start point or more time." }
+          ? { ja: "出発地点から歩ける範囲に、このテーマに合う名所がありませんでした。下の、近い順の場所を押すと、そこから始まるルートを作ります。", en: "No matching places within walking range. Tap one of the nearest places below to start a route there." }
+          : { ja: "出発地点から歩ける範囲に、このテーマに合う名所が足りませんでした。出発地点か時間を変えてみてください。", en: "Not enough places for this theme within walking range. Try another start point or more time." }
         : tag && isTagTheme(tag) && !WORK_TYPES.includes(tag)
           ? { ja: `「${TAG_THEMES[tag].ja}」は、Wikidata の事実（出典つき）から選んでいます。くわしくは各スポットの「事実」を見てください。`, en: `"${TAG_THEMES[tag].en}" is chosen from sourced Wikidata facts. See "Facts" on each place.` }
           : tag
-            ? { ja: "作品とのつながりは、作品やスポットの公式ページか、Wikidata（撮影場所・舞台の記録）に載っているものだけを使っています。各スポットの「事実」から出典を開けます。", en: "Links to works come only from official pages of the work or the place, or from Wikidata (filming location / narrative location). Open the source from \"Facts\" on each place." }
+            ? { ja: "作品とのつながりは、作品や名所の公式ページか、Wikidata（撮影場所・舞台の記録）に載っているものだけを使っています。各名所の「事実」から出典を開けます。", en: "Links to works come only from official pages of the work or the place, or from Wikidata (filming location / narrative location). Open the source from \"Facts\" on each place." }
             : null,
       estimate: { ja: "歩く時間は、直線距離の1.3倍を道のりとして出した目安です。実際の道順と時間は「Googleマップで道順を見る」で確かめてください", en: "Walking times assume the path is 1.3× the straight-line distance. Check the real route with \"Open in Google Maps\"" },
     });
@@ -363,7 +363,7 @@ export function createApp(db: pg.Pool, config: Config) {
       `SELECT round(ST_Distance(geom, ${pt}))::int AS distance_m FROM places WHERE id=$1 AND status='active'`,
       [placeId, lon, lat],
     );
-    if (!rows[0]) return c.json({ error: "スポットが見つかりません" }, 404);
+    if (!rows[0]) return c.json({ error: "名所が見つかりません" }, 404);
     const distanceM: number = rows[0].distance_m;
     if (distanceM > config.checkinRadiusM) {
       return c.json({ ok: false, distanceM, radiusM: config.checkinRadiusM });

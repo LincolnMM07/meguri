@@ -1067,7 +1067,7 @@ function storyOf(r: api.Route): api.Bilingual {
   const dEn = h ? `about ${h}h${m ? ` ${m}min` : ""}` : `about ${m} min`;
   const ja = [r.stops.length === 1 ? `1か所・${dJa}。${first.name_ja}をたずねます。` : `${r.stops.length}か所・${dJa}。${first.name_ja}から${last.name_ja}へ歩きます。`];
   const en = [r.stops.length === 1 ? `1 stop, ${dEn}. Visit ${first.name_en ?? first.name_ja}.` : `${r.stops.length} stops, ${dEn}. Walk from ${first.name_en ?? first.name_ja} to ${last.name_en ?? last.name_ja}.`];
-  if (r.variant === "hidden") { ja.push("人の少ないスポットを中心に選びました。"); en.push("Focuses on quieter, lesser-known places."); }
+  if (r.variant === "hidden") { ja.push("人の少ない名所を中心に選びました。"); en.push("Focuses on quieter, lesser-known places."); }
   if (r.variant === "relaxed") { ja.push(`1か所に長めに滞在します。${r.breakMin ? "途中で30分の休憩を入れています。" : ""}`); en.push(`Longer stays at each stop.${r.breakMin ? " Includes a 30-minute break." : ""}`); }
   return { ja: ja.join(""), en: en.join(" ") };
 }

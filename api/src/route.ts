@@ -156,7 +156,7 @@ function texts(variant: Variant, stops: Stop[], totalMin: number, chronological:
   const one = stops.length === 1;
   const ja = [one ? `1か所・${dJa}。${first.name_ja}をたずねます。` : `${stops.length}か所・${dJa}。${first.name_ja}から${last.name_ja}へ歩きます。`];
   const en = [one ? `1 stop, ${dEn}. Visit ${first.name_en ?? first.name_ja}.` : `${stops.length} stops, ${dEn}. Walk from ${first.name_en ?? first.name_ja} to ${last.name_en ?? last.name_ja}.`];
-  if (variant === "hidden") { ja.push("人の少ないスポットを中心に選びました。"); en.push("Focuses on quieter, lesser-known places."); }
+  if (variant === "hidden") { ja.push("人の少ない名所を中心に選びました。"); en.push("Focuses on quieter, lesser-known places."); }
   if (variant === "relaxed") { ja.push(`1か所に長めに滞在します。${withBreak ? "途中で30分の休憩を入れています。" : ""}`); en.push(`Longer stays at each stop.${withBreak ? " Includes a 30-minute break." : ""}`); }
   if (chronological) { ja.push("建てられた時代の古い順にめぐります。"); en.push("Visits the places in the order they were founded."); }
   return { title, story: { ja: ja.join(""), en: en.join(" ") } };
