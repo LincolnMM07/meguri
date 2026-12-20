@@ -62,9 +62,10 @@ export function renderRoute() {
   const lang = getLang();
   const r = state.routes[state.activeRoute];
   const done = state.routes.length > 0;
-  const summary = `${form.work ? `「${form.work}」` : themeLabel(form.theme)}・${timeLabel(form.minutes)}・${areaLabel()}`;
+  const summary = `${form.work ? `「${form.work}」` : themeLabel(form.theme)}・${timeLabel(form.minutes)}・${areaLabel()}・${t("pace")}：${t(`pace_${form.pace}` as Key)}`;
   const moreSelected = !QUICK_THEMES.some((x) => x.value === form.theme);
   const ok = stepOk();
+  const canMake = ok.where && ok.what && ok.time;
   el.innerHTML = `
     <details class="cond" ${done ? "" : "open"}>
       <summary>${done ? `<span class="cond-sum">${esc(summary)}</span><span class="cond-edit">${esc(t("changeCond"))}</span>` : `<b>${esc(t("makeTitle"))}</b>`}</summary>
@@ -95,7 +96,9 @@ export function renderRoute() {
         }).join("")}${workThemeOptions()}</select>
       </details>
       </div>
+      <details class="more" ${state.area === "work" || form.work ? "open" : ""}><summary>${esc(t("moreWork"))}</summary>
       <input name="work" type="search" maxlength="60" value="${esc(form.work)}" placeholder="${esc(t("workNameHint2"))}"/>
+      </details>
       </fieldset>
 
       <fieldset class="step" id="step-time" ${ok.where && ok.what ? "" : "disabled"}>
@@ -103,13 +106,14 @@ export function renderRoute() {
       <p class="step-lock" id="lock-time" ${ok.where && ok.what ? "hidden" : ""}>${esc(t(ok.where ? "lock_what" : "lock_where"))}</p>
       <input type="hidden" name="minutes" value="${form.minutes}"/>
       <div class="chips">${TIME_CHOICES.map((m) => `<button type="button" class="chip ${chosen.time && m === form.minutes ? "on" : ""}" data-min="${m}">${esc(timeLabel(m))}</button>`).join("")}</div>
-      <details class="more"><summary>${esc(t("detailSettings"))}</summary>
+      <details class="more"><summary>${esc(t("detailSettings"))}：${esc(t(`pace_${form.pace}` as Key))}</summary>
         <label>${esc(t("pace"))}<select name="pace">${["slow", "normal", "fast"].map((p) =>
           `<option value="${p}" ${p === form.pace ? "selected" : ""}>${esc(t(`pace_${p}` as Key))}</option>`).join("")}</select></label>
         <label class="check"><input type="checkbox" name="avoidCrowds" ${form.avoidCrowds ? "checked" : ""}/> ${esc(t("avoidCrowds"))}</label>
       </details>
       </fieldset>
-      <button class="btn primary wide" type="submit" ${ok.where && ok.what && ok.time ? "" : "disabled"}>${esc(t("makeRoute"))}</button>
+      <p class="muted small make-why" id="make-why" ${canMake ? "hidden" : ""}>${esc(t(!ok.where ? "lock_where" : !ok.what ? "lock_what" : "lock_time"))}</p>
+      <button class="btn primary wide" type="submit" ${canMake ? "" : "disabled"}>${esc(t("makeRoute"))}</button>
       <p class="muted small make-note">${esc(t(state.area === "nation" && !form.work ? "makeRouteNoteNation" : "makeRouteNote"))}</p>
     </form>
     </details>
@@ -186,6 +190,7 @@ export function renderRoute() {
     ($("#step-time") as HTMLFieldSetElement).disabled = !(o.where && o.what);
     ($("#lock-time") as HTMLElement).hidden = o.where && o.what;
     (f.querySelector("button[type=submit]") as HTMLButtonElement).disabled = !(o.where && o.what && o.time);
+    ($("#make-why") as HTMLElement).hidden = !!(o.where && o.what && o.time);
   });
   // 何時間？
   f.querySelectorAll<HTMLButtonElement>("[data-min]").forEach((b) => b.addEventListener("click", () => { setHidden("minutes", b.dataset.min!); chosen.time = true; saveForm(f); renderRoute(); }));
@@ -349,7 +354,9 @@ export function saveForm(f: HTMLFormElement) {
   form.theme = String(fd.get("theme") ?? "");
   form.work = String(fd.get("work") ?? "").trim();
   form.minutes = Number(fd.get("minutes"));
-  form.pace = String(fd.get("pace"));
+  // ③の欄が無効のとき（まだ選んでいないとき）は、ペースの値が FormData に入らないので、前の値を残す
+  const pace = fd.get("pace");
+  if (pace === "slow" || pace === "normal" || pace === "fast") form.pace = pace;
   form.avoidCrowds = fd.get("avoidCrowds") === "on";
 }
 

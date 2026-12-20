@@ -196,6 +196,8 @@ const dict = {
   area_nation: { ja: "全国から選ぶ（②に合う場所を、人気の順に出します）", en: "Anywhere in Japan (places matching ②, most popular first)" },
   lock_where: { ja: "先に ① を決めてください", en: "Choose ① first" },
   lock_what: { ja: "先に ② を決めてください", en: "Choose ② first" },
+  lock_time: { ja: "③ の何時間かを選ぶと、ルートを作れます", en: "Choose how long in ③ to make the route" },
+  moreWork: { ja: "作品名で探す（ほかのテーマ）", en: "Search by title (more themes)" },
   area_gps: { ja: "現在地から歩く", en: "Walk from here" },
   area_now: { ja: "めぐる場所：", en: "Area: " },
   around: { ja: "付近", en: " area" },
