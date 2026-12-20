@@ -1,5 +1,6 @@
 import maplibregl, { type GeoJSONSource, type MapLayerMouseEvent } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { Protocol } from "pmtiles";
 import "./style.css";
 import * as api from "./api";
 import { getLang, setLang, t, type Key } from "./i18n";
@@ -24,14 +25,15 @@ const preset = (key: string) => state.meta?.starts.find((s) => s.key === key);
 
 /** 区画の大きさ（度）。ingest/src/load.ts の CELL と同じ */
 const cellKey = (lat: number, lon: number, size: number) => `${Math.floor(lat / size)}_${Math.floor(lon / size)}`;
-/** これより寄ったら、区画ごとの全部のスポットを読む。引いているときは、人気の上位だけ（overview.json） */
+/** 地図に描く名所の点は PMTiles（1つのファイルの、見ている場所の部分だけを読む）。ingest/src/pmtiles.ts で作る */
+maplibregl.addProtocol("pmtiles", new Protocol().tile);
+/** これより寄ったら全部の名所（層 spots）、引いているときは人気の上位だけ（層 overview）。pmtiles.ts の PM_ZOOM.detail と同じ */
 const DETAIL_ZOOM = 12;
-/** 一度に読む区画の上限（引きすぎたときに、たくさん読まないため） */
-const MAX_CELLS = 48;
+/** 名所の点の地図の層（押したときの動きは、どちらも同じ） */
+const SPOT_LAYERS = ["spots-overview", "spots"] as const;
 
 const state = {
   meta: null as api.Meta | null,
-  overview: null as GeoJSON.FeatureCollection<GeoJSON.Point, api.LightProps> | null,
   /** 読んだ区画のスポット（区画のキー → スポット） */
   cells: new Map<string, GeoJSON.Feature<GeoJSON.Point, api.SpotProps>[]>(),
   cellLoading: new Map<string, Promise<void>>(),
@@ -110,23 +112,24 @@ map.on("load", async () => {
     state.meta = await api.loadMeta();
     // 一覧を読む前にスタンプの画面を開いていたら、100名城の数を出すために作り直す
     if (!$("#panel-stamps").hidden) renderStamps();
-    state.overview = await api.loadOverview(state.meta.version);
   } catch { toast(t("error")); }
   ensureStart();
   renderRoute();
-  map.addSource("spots", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addSource("spots", { type: "vector", url: `pmtiles://${location.origin}/data/spots.pmtiles${state.meta ? `?v=${state.meta.version}` : ""}` });
+  const spotPaint = {
+    "circle-color": ["match", ["get", "kind"], ...Object.entries(KIND_COLOR).flat(), "#546e7a"] as never,
+    // 引いて見ているときは点を小さくする（日本全体を見たとき、点が重なり合わないように）
+    "circle-radius": ["interpolate", ["linear"], ["zoom"],
+      5, ["interpolate", ["linear"], ["get", "popularity"], 0, 2, 100, 4],
+      11, ["interpolate", ["linear"], ["get", "popularity"], 0, 5, 40, 9, 100, 12]] as never,
+    "circle-stroke-color": "#fff", "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 5, 0.5, 11, 2] as never,
+  };
+  map.addLayer({ id: "spots-overview", type: "circle", source: "spots", "source-layer": "overview", maxzoom: DETAIL_ZOOM, paint: spotPaint });
+  map.addLayer({ id: "spots", type: "circle", source: "spots", "source-layer": "spots", minzoom: DETAIL_ZOOM, paint: spotPaint });
   map.addLayer({
-    id: "spots", type: "circle", source: "spots",
-    paint: {
-      "circle-color": ["match", ["get", "kind"], ...Object.entries(KIND_COLOR).flat(), "#546e7a"] as never,
-      "circle-radius": ["interpolate", ["linear"], ["get", "popularity"], 0, 5, 40, 9, 100, 12],
-      "circle-stroke-color": "#fff", "circle-stroke-width": 2,
-    },
-  });
-  map.addLayer({
-    id: "spot-labels", type: "symbol", source: "spots", minzoom: 14.5,
-    layout: {
-      "text-field": ["get", getLang() === "en" ? "name_en" : "name_ja"], "text-size": 12,
+    id: "spot-labels", type: "symbol", source: "spots", "source-layer": "spots", minzoom: 14.5,
+    layout: { "text-font": ["Noto Sans Regular"],
+      "text-field": ["coalesce", ["get", getLang() === "en" ? "name_en" : "name_ja"], ["get", "name_ja"]], "text-size": 12,
       "text-offset": [0, 1.2], "text-anchor": "top", "text-optional": true,
     },
     paint: { "text-color": "#3b2a22", "text-halo-color": "#fff", "text-halo-width": 1.5 },
@@ -140,14 +143,14 @@ map.on("load", async () => {
   map.addLayer({ id: "route-stops", type: "circle", source: "route", filter: ["==", "$type", "Point"],
     paint: { "circle-color": ["get", "color"], "circle-radius": 11, "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
   map.addLayer({ id: "route-num", type: "symbol", source: "route", filter: ["==", "$type", "Point"],
-    layout: { "text-field": ["get", "n"], "text-size": 12, "text-allow-overlap": true },
+    layout: { "text-font": ["Noto Sans Regular"], "text-field": ["get", "n"], "text-size": 12, "text-allow-overlap": true },
     paint: { "text-color": "#fff" } });
   // ユーザーが登録した聖地（名所とは見た目を変える：ピンクの丸に星）
   map.addSource("user-spots", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   map.addLayer({ id: "user-spots", type: "circle", source: "user-spots",
     paint: { "circle-color": ["case", ["==", ["get", "wd"], 1], "#7b4fd6", "#e0457b"], "circle-radius": 9, "circle-stroke-color": "#fff", "circle-stroke-width": 2, "circle-opacity": 0.85 } });
   map.addLayer({ id: "user-spots-star", type: "symbol", source: "user-spots",
-    layout: { "text-field": "★", "text-size": 11, "text-allow-overlap": true }, paint: { "text-color": "#fff" } });
+    layout: { "text-font": ["Noto Sans Regular"], "text-field": "★", "text-size": 11, "text-allow-overlap": true }, paint: { "text-color": "#fff" } });
   refreshUserSpots();
   map.addSource("me", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   map.addLayer({ id: "me", type: "circle", source: "me",
@@ -157,16 +160,20 @@ map.on("load", async () => {
   map.addLayer({ id: "start", type: "circle", source: "start",
     paint: { "circle-color": "#222", "circle-radius": 10, "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
   map.addLayer({ id: "start-label", type: "symbol", source: "start",
-    layout: { "text-field": "S", "text-size": 12, "text-allow-overlap": true }, paint: { "text-color": "#fff" } });
+    layout: { "text-font": ["Noto Sans Regular"], "text-field": "S", "text-size": 12, "text-allow-overlap": true }, paint: { "text-color": "#fff" } });
 
-  map.on("click", "spots", (e: MapLayerMouseEvent) => {
-    const f = e.features?.[0];
-    if (!f || state.devPick || state.pickStart) return;
-    const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
-    // 引いた状態の名所は、入っている区画のキーを持っている（地図の座標は丸められていて、区画の境目でずれることがある）
-    const cell = f.properties?.cell as string | undefined;
-    selectSpot(String(f.properties?.id), { lat, lon }, cell);
-  });
+  for (const layer of SPOT_LAYERS) {
+    map.on("click", layer, (e: MapLayerMouseEvent) => {
+      const f = e.features?.[0];
+      if (!f || state.devPick || state.pickStart) return;
+      const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
+      // 点は区画のキーを持っている（タイルの座標は少し丸められていて、区画の境目でずれることがあるため）
+      const cell = f.properties?.cell as string | undefined;
+      selectSpot(String(f.properties?.id), { lat, lon }, cell);
+    });
+    map.on("mouseenter", layer, () => (map.getCanvas().style.cursor = "pointer"));
+    map.on("mouseleave", layer, () => (map.getCanvas().style.cursor = ""));
+  }
   map.on("click", "user-spots", (e: MapLayerMouseEvent) => {
     const f = e.features?.[0];
     if (!f || state.devPick || state.pickStart) return;
@@ -175,8 +182,6 @@ map.on("load", async () => {
   });
   map.on("mouseenter", "user-spots", () => (map.getCanvas().style.cursor = "pointer"));
   map.on("mouseleave", "user-spots", () => (map.getCanvas().style.cursor = ""));
-  map.on("mouseenter", "spots", () => (map.getCanvas().style.cursor = "pointer"));
-  map.on("mouseleave", "spots", () => (map.getCanvas().style.cursor = ""));
   map.on("click", (e) => {
     if (state.pickStart) {
       state.pickStart = false;
@@ -193,15 +198,13 @@ map.on("load", async () => {
   });
 
   api.hidden().then((h) => { h.hidden.forEach((x) => state.hidden.add(`${x.place_id}:${x.lang}`)); renderSpot(); }).catch(() => {});
-  map.on("moveend", refreshSpots);
   map.on("moveend", refreshUserSpots);
   // 「地図で見ている場所」でめぐるときは、地図を動かすと、めぐる場所の名前も変わる
   map.on("moveend", () => { const l = document.querySelector("#area-label"); if (l && state.area === "map") l.textContent = areaLabel(); });
-  refreshSpots();
 });
 
-// ---- 見ている範囲のスポットだけを読む ----
-/** 区画を1つ読む（同じ区画を2回読まない） */
+// ---- 名所の解説（区画のファイル）----
+/** 区画を1つ読む（同じ区画を2回読まない）。名所を押したときに、その名所の入った区画だけを読む */
 function loadCell(key: string): Promise<void> {
   if (state.cells.has(key) || !state.meta?.cells[key]) return Promise.resolve();
   let p = state.cellLoading.get(key);
@@ -216,37 +219,6 @@ function loadCell(key: string): Promise<void> {
     state.cellLoading.set(key, p);
   }
   return p;
-}
-
-/** 地図の今の範囲に入る区画のキー（少し外側まで） */
-function visibleCells(): string[] {
-  if (!state.meta) return [];
-  const size = state.meta.cell;
-  const b = map.getBounds();
-  const keys: string[] = [];
-  for (let y = Math.floor(b.getSouth() / size); y <= Math.floor(b.getNorth() / size); y++) {
-    for (let x = Math.floor(b.getWest() / size); x <= Math.floor(b.getEast() / size); x++) {
-      const k = `${y}_${x}`;
-      if (state.meta.cells[k]) keys.push(k);
-    }
-  }
-  return keys;
-}
-
-let refreshSeq = 0;
-async function refreshSpots() {
-  const src = map.getSource("spots") as GeoJSONSource | undefined;
-  if (!src || !state.meta) return;
-  const seq = ++refreshSeq;
-  const keys = map.getZoom() >= DETAIL_ZOOM ? visibleCells() : [];
-  if (!keys.length || keys.length > MAX_CELLS) {
-    // 引いて見ているとき：人気の上位だけ
-    src.setData(state.overview ?? { type: "FeatureCollection", features: [] });
-    return;
-  }
-  await Promise.all(keys.map((k) => loadCell(k).catch(() => {})));
-  if (seq !== refreshSeq) return; // その間に地図が動いた
-  src.setData({ type: "FeatureCollection", features: keys.flatMap((k) => state.cells.get(k) ?? []) });
 }
 
 /** 地図の真ん中などから、いちばん近い出発地点の駅 */

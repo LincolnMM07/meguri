@@ -5,9 +5,9 @@
  *  2. 事実から ① 土台の文（日英）を作って、倉庫に入れる
  *  3. 倉庫から、配るファイルを書き出す（web/public/data/）
  *     - meta.json     地域・出発地点・テーマごとの数・区画の一覧（最初に1回だけ読む小さなファイル）
- *     - overview.json 引いて見たとき用。0.1度の四角ごとに人気の上位だけ（名前と位置だけの軽いもの）
- *     - cells/<区画>.json  寄って見たとき用。0.05度の区画ごとの全部のスポット（解説・事実つき）
- *     → 画面は、見ている範囲の区画だけを読む。本番では S3 に置いて CloudFront で配る
+ *     - spots.pmtiles 地図に描く点（PMTiles。引いたとき用の「人気の上位」の層と、寄ったとき用の「全部」の層）。pmtiles.ts
+ *     - cells/<区画>.json  解説・事実・写真。0.05度の区画ごと。名所を押したときに、その区画だけを読む
+ *     → 本番では S3 に置いて CloudFront で配る。PMTiles は、ファイルの欲しい部分だけを読む（HTTP の Range）
  *
  * 件数が多いので、倉庫には1件ずつではなく、まとめて（unnest で配列ごと）入れる。
  */
@@ -23,6 +23,7 @@ import { ACTIVE_AREAS, AREAS } from "./area.js";
 import { CACHE, PROPS } from "./fetch-shared.js";
 import { detectKind, notAVisitPlace, templateText, type Fact, type Kind } from "./templates.js";
 import type { Entity, OsmElement } from "./fetch.js";
+import { writePmtiles, type TilePoint } from "./pmtiles.js";
 import { ENRICH_IMG, ENRICH_WD, ENRICH_WP, type ImgInfo, type WdExtra, type WpExtract } from "./enrich.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -390,7 +391,8 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
   rmSync(join(OUT, "cells"), { recursive: true, force: true });
   mkdirSync(join(OUT, "cells"), { recursive: true });
   const cells = new Map<string, unknown[]>();
-  const overview = new Map<string, unknown[]>();
+  const overview = new Map<string, TilePoint[]>();
+  const tileSpots: TilePoint[] = [];
   for (const r of rows) {
     const feature = {
       type: "Feature", id: r.id,
@@ -404,14 +406,15 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
     };
     const k = cellKey(r.lat, r.lon);
     const list = cells.get(k) ?? []; list.push(feature); cells.set(k, list);
+    const [plon, plat] = feature.geometry.coordinates;
+    tileSpots.push({ lon: plon, lat: plat, props: { id: r.id, name_ja: r.name_ja, name_en: r.name_en, kind: r.kind, popularity: r.popularity, cell: k } });
     // 引いて見たとき用：人気順に並んでいるので、各四角の先頭から数件だけ（軽い形で）
     const ok = `${Math.floor(r.lat / OVERVIEW_CELL)}_${Math.floor(r.lon / OVERVIEW_CELL)}`;
     const ol = overview.get(ok) ?? [];
     if (ol.length < OVERVIEW_PER_CELL) {
-      // 短い形：[ID, 経度, 緯度, 種類, 人気, 区画]（画面の api.ts の loadOverview で地図用の形に戻す。名前は画面で使わないので入れない）
-      // 区画：地図で引いた状態のタップは座標が丸められていることがあるので、開くときの区画はこれで決める
-      const [lon, lat] = feature.geometry.coordinates;
-      ol.push([r.id, Math.round(lon * 1e4) / 1e4, Math.round(lat * 1e4) / 1e4, r.kind, r.popularity, k]);
+      // 名前は引いた状態では出さないので入れない。区画は、押したときに解説のファイルを開くのに使う
+      // （タイルの座標は少し丸められるので、区画の境目でずれないように、区画のキーを持たせる）
+      ol.push({ lon: plon, lat: plat, props: { id: r.id, kind: r.kind, popularity: r.popularity, cell: k } });
       overview.set(ok, ol);
     }
   }
@@ -421,8 +424,11 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
     writeFileSync(join(OUT, "cells", `${k}.json`), s);
     cellBytes += Buffer.byteLength(s); maxCell = Math.max(maxCell, Buffer.byteLength(s));
   }
-  const ov = JSON.stringify({ rows: [...overview.values()].flat() });
-  writeFileSync(join(OUT, "overview.json"), ov);
+  // 地図に出す点は PMTiles に（引いたとき用の層と、寄ったとき用の層）
+  const overviewPts = [...overview.values()].flat();
+  const pmBytes = writePmtiles(overviewPts, tileSpots, join(OUT, "spots.pmtiles"), join(CACHE, "pmtiles"));
+  // 前の形の全体図は、もう使わない
+  rmSync(join(OUT, "overview.json"), { force: true });
 
   const starts = areaStarts.flatMap(({ area, starts: found }) => AREAS[area as keyof typeof AREAS].starts.map((s) => {
     const p = found?.[s.wikidata];
@@ -450,8 +456,8 @@ async function exportFiles(db: pg.Client, areaStarts: Array<{ area: string; star
   const title = (u: string | null) => (u ? decodeURIComponent(u.split("/wiki/")[1] ?? "").replace(/_/g, " ") : undefined);
   writeFileSync(join(CACHE, "places_titles.json"), JSON.stringify(Object.fromEntries(rows.map((r) => [r.id, { ja: title(r.jawiki), en: title(r.enwiki) }]))));
   const kb = (n: number) => `${Math.round(n / 1024)}KB`;
-  console.log(`配るファイルを書き出しました：${rows.length} 件、区画 ${cells.size} 個（合計 ${kb(cellBytes)}、いちばん大きい区画 ${kb(maxCell)}）、全体図 ${kb(Buffer.byteLength(ov))}`);
-  writeFileSync(join(CACHE, "export_stats.json"), JSON.stringify({ places: rows.length, cells: cells.size, cellBytes, maxCellBytes: maxCell, overviewBytes: Buffer.byteLength(ov), overviewFeatures: [...overview.values()].flat().length, tags: meta.tags, kinds: kindCount, works: meta.works }, null, 2));
+  console.log(`配るファイルを書き出しました：${rows.length} 件、区画 ${cells.size} 個（合計 ${kb(cellBytes)}、いちばん大きい区画 ${kb(maxCell)}）、地図の点 spots.pmtiles ${kb(pmBytes)}（全体用 ${overviewPts.length} 件・全部 ${tileSpots.length} 件）`);
+  writeFileSync(join(CACHE, "export_stats.json"), JSON.stringify({ places: rows.length, cells: cells.size, cellBytes, maxCellBytes: maxCell, pmtilesBytes: pmBytes, overviewFeatures: overviewPts.length, tags: meta.tags, kinds: kindCount, works: meta.works }, null, 2));
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

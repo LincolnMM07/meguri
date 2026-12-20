@@ -9,3 +9,4 @@ web/public/data/*.geojson
 web/public/data/cells/
 infra/cdk.out/
 cdk.context.json
+web/public/data/*.pmtiles
