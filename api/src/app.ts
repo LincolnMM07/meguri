@@ -141,6 +141,25 @@ export function createApp(db: pg.Pool, config: Config) {
     return c.json({ stops: rows });
   });
 
+  /**
+   * ルートの近くのカフェ・レストラン（ルートの名所のどれかから 300m 以内。名所に近い順に 20 件まで）。
+   * 名所と同じように、ルートへ追加できるようにするため。お店の評価や営業時間は持っていない
+   */
+  app.get("/food-near", async (c) => {
+    const raw = String(c.req.query("pts") ?? "");
+    const pts = raw.split(";").map((p) => p.split(",").map(Number)).filter((p) => p.length === 2 && isLat(p[0]) && isLon(p[1]));
+    if (pts.length < 1 || pts.length > 16 || pts.length !== raw.split(";").length) return c.json({ error: "bad" }, 400);
+    const { rows } = await db.query(
+      `WITH r AS (SELECT ST_Collect(ST_SetSRID(ST_MakePoint(lon, lat), 4326))::geography AS g
+                  FROM unnest($1::float8[], $2::float8[]) AS t(lat, lon))
+       SELECT 'food:' || f.id AS id, f.kind, f.name, f.name_en, f.cuisine,
+              ST_Y(f.geom::geometry) AS lat, ST_X(f.geom::geometry) AS lon, round(ST_Distance(f.geom, r.g))::int AS m
+       FROM food f, r WHERE ST_DWithin(f.geom, r.g, 300) ORDER BY m LIMIT 20`,
+      [pts.map((p) => p[0]), pts.map((p) => p[1])],
+    );
+    return c.json({ food: rows });
+  });
+
   app.get("/theme-top", async (c) => {
     const themeText = String(c.req.query("theme") ?? "").slice(0, 100);
     const rawTag = themeText.startsWith("tag:") ? themeText.slice(4) : "";

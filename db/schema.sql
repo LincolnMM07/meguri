@@ -141,3 +141,16 @@ CREATE TABLE IF NOT EXISTS stops (
 );
 CREATE INDEX IF NOT EXISTS stops_geom ON stops USING GIST (geom);
 ALTER TABLE stops ENABLE ROW LEVEL SECURITY;
+
+-- カフェ・レストラン（OpenStreetMap の地図ファイルから。ingest/scripts/pbf_food.py → ingest/src/food.ts）
+-- ルートの近くの一覧に出し、名所と同じようにルートへ追加できるようにする
+CREATE TABLE IF NOT EXISTS food (
+  id       SERIAL PRIMARY KEY,
+  kind     TEXT NOT NULL,                 -- cafe / restaurant
+  name     TEXT NOT NULL,
+  name_en  TEXT,
+  cuisine  TEXT,                          -- OpenStreetMap の cuisine（例：ramen;japanese）
+  geom     GEOGRAPHY(Point, 4326) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS food_geom ON food USING GIST (geom);
+ALTER TABLE food ENABLE ROW LEVEL SECURITY;

@@ -69,6 +69,8 @@ const state = {
   suggest: [] as api.Suggest[],
   /** ルートに入らなかった近くの名所（「＋追加」で入れられる） */
   nearby: [] as api.Nearby[],
+  /** スタンプを押した名所（ルートの名所に 🔴 を付ける。着いたときの自動スタンプを2回押さないため） */
+  stamped: new Set<string>(),
   suggestTitle: null as api.Bilingual | null,
   /**
    * どこをめぐるか（①）：none＝まだ決めていない、nation＝全国から選ぶ（②に合う場所を人気の順に出す）、
@@ -103,6 +105,7 @@ geolocate.on("geolocate", (e: GeolocationPosition) => {
     const near = !!(u && state.me && metersTo(state.me, u) <= 100);
     if (near !== !!document.querySelector("#us-yes:not([disabled])") && document.querySelector("#us-yes")) renderSpot();
   }
+  autoStamp();
   if (state.waitGpsStart) {
     state.waitGpsStart = false;
     useGpsStart(e.coords.latitude, e.coords.longitude, e.coords.accuracy);
@@ -112,6 +115,8 @@ geolocate.on("geolocate", (e: GeolocationPosition) => {
 geolocate.on("trackuserlocationstart", () => { state.manualStart = false; });
 
 map.on("load", async () => {
+  // これまでに押したスタンプ（ルートの名所に 🔴 を付けるため）
+  api.stamps(api.deviceId()).then(({ stamps }) => { for (const x of stamps) state.stamped.add(x.place_id); if (state.routes.length) renderRoute(); }).catch(() => {});
   try {
     state.meta = await api.loadMeta();
     // 一覧を読む前にスタンプの画面を開いていたら、100名城の数を出すために作り直す
@@ -233,10 +238,37 @@ function nearestStart(lat: number, lon: number) {
 
 function setMe(lat: number, lon: number) {
   state.me = { lat, lon };
+  state.meAcc = 0; // 手で決めた現在地なので、誤差はない
   state.manualStart = true;
   // GPS の追跡が動いていると、地図が本当の現在地に引き戻されるので止める（現在地ボタンでまた始められる）
   if ((geolocate as unknown as { _watchState?: string })._watchState !== "OFF") geolocate.trigger();
   (map.getSource("me") as GeoJSONSource | undefined)?.setData({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [lon, lat] } });
+  autoStamp();
+}
+
+/** 自動スタンプの距離（サーバーの決まりと同じ 50m） */
+const AUTO_STAMP_M = 50;
+const stamping = new Set<string>();
+/**
+ * 着いたら自動でスタンプ：作ったルートの名所に、現在地が 50m 以内まで近づいたら押す。
+ * 現在地の誤差が大きいとき（100m より大きい）は押さない。押せたかどうかは、サーバーがもう一度距離を確かめる
+ */
+async function autoStamp() {
+  const me = state.me, r = state.routes[state.activeRoute];
+  if (!me || !r || (state.meAcc ?? 0) > 100) return;
+  for (const s of r.stops) {
+    if (!/^Q\d+$/.test(s.id) || state.stamped.has(s.id) || stamping.has(s.id) || metersTo(me, s) > AUTO_STAMP_M) continue;
+    stamping.add(s.id);
+    try {
+      const res = await api.checkin({ deviceId: api.deviceId(), placeId: s.id, lat: me.lat, lon: me.lon });
+      if (res.ok) {
+        state.stamped.add(s.id);
+        if (!res.already) toast(t("stampAuto", { name: nameOf(s) }));
+        renderRoute();
+      }
+    } catch { /* 次に現在地が変わったとき、もう一度 */ }
+    finally { stamping.delete(s.id); }
+  }
 }
 
 function startFeature(): GeoJSON.Feature {
@@ -550,7 +582,7 @@ async function doCheckin(placeId: string) {
     const r = await api.checkin({ deviceId: api.deviceId(), placeId, lat: state.me.lat, lon: state.me.lon });
     if (r.error) toast(r.error);
     else if (!r.ok) toast(t("stampFar", { d: r.distanceM, r: r.radiusM }));
-    else toast(r.already ? t("stampAlready") : t("stampOk"));
+    else { state.stamped.add(placeId); toast(r.already ? t("stampAlready") : t("stampOk")); }
   } catch { toast(t("error")); }
 }
 
@@ -750,10 +782,10 @@ function renderRoute() {
           <li>${r.legs[i].walkMin > 0 ? `<span class="leg">🚶 ${esc(t("walk"))} ${r.legs[i].walkMin}${esc(t("minutes"))}</span>`
             // 歩く時間が0分：1番目なら出発地点そのもの。途中なら、前の名所のすぐ隣（「ここから出発」と出すと、途中から始まるように見える）
             : i === 0 ? `<span class="leg">🚩 ${esc(t("startHereLabel"))}</span>` : `<span class="leg">🚶 ${esc(t("nextDoor"))}</span>`}
-            <button class="stop" data-id="${s.id}" type="button"><b>${i + 1}. ${esc(nameOf(s))}</b>
+            <div class="stop-row"><button class="stop" data-id="${s.id}" type="button"><b>${i + 1}. ${isFood(s.id) ? (s.kind === "cafe" ? "☕ " : "🍽 ") : ""}${esc(nameOf(s))}${state.stamped.has(s.id) ? " 🔴" : ""}</b>
             <small>${esc(t("arrive"))} +${fmtMin(s.arriveMin)} ・ ${esc(t("stay"))} ${s.stayMin}${esc(t("minutes"))}</small></button>
-            <a class="food-link" href="${esc(foodLink(s.lat, s.lon))}" target="_blank" rel="noopener" title="${esc(t("findFood"))}">🍴 ${esc(t("foodShort"))}</a>
-            ${r.stops.length > 1 ? `<button class="remove-stop" data-id="${s.id}" type="button">✕ ${esc(t("removeStop"))}</button>` : ""}</li>`).join("")}</ol>
+            ${r.stops.length > 1 ? `<button class="btn remove-stop" data-id="${s.id}" type="button">✕ ${esc(t("removeStop"))}</button>` : ""}</div>
+            <a class="food-link" href="${esc(foodLink(s.lat, s.lon))}" target="_blank" rel="noopener" title="${esc(t("findFood"))}">🍴 ${esc(t("foodShort"))}</a></li>`).join("")}</ol>
         ${realWalk.has(r)
           ? `<p class="muted small">🚶 ${esc(t("walkReal"))} <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">${esc(t("fixMap"))}</a></p>`
           : `<p class="muted small">⚠ ${esc(state.routeEstimate?.[lang] ?? "")}</p>`}
@@ -761,6 +793,7 @@ function renderRoute() {
         ${form.work && r.stops.length < 3 ? `<button class="btn ghost wide" id="btn-addnear" type="button">➕ ${esc(t("addNearby"))}</button>` : ""}
         ${stopsNearHtml(r)}
         ${nearbyHtml(r)}
+        ${foodNearHtml(r)}
       </div>` : ""}` : ""}`;
   const f = $("#route-form") as HTMLFormElement;
   const setHidden = (name: string, v: string) => ((f.querySelector(`input[name=${name}]`) as HTMLInputElement).value = v);
@@ -884,9 +917,20 @@ function renderRoute() {
     if (r && x) addStop(r, x);
   }));
   el.querySelectorAll<HTMLButtonElement>(".route-tab").forEach((b) => b.addEventListener("click", () => { state.activeRoute = Number(b.dataset.i); drawRoute(); renderRoute(); }));
+  el.querySelectorAll<HTMLButtonElement>(".add-food").forEach((b) => b.addEventListener("click", () => {
+    const x = foodCache.get(foodKey(r!))?.find((f) => f.id === b.dataset.id);
+    if (r && x) addStop(r, foodAsNearby(x));
+  }));
   el.querySelectorAll<HTMLButtonElement>(".stop").forEach((b) => b.addEventListener("click", () => {
-    const s = r?.stops.find((x) => x.id === b.dataset.id) ?? state.nearby.find((x) => x.id === b.dataset.id);
-    selectSpot(b.dataset.id!, s);
+    const id = b.dataset.id!;
+    // カフェ・レストランには解説がないので、地図をそこへ動かすだけ
+    if (isFood(id)) {
+      const f = r?.stops.find((x) => x.id === id) ?? foodCache.get(foodKey(r!))?.find((x) => x.id === id);
+      if (f) map.easeTo({ center: [f.lon, f.lat], zoom: Math.max(map.getZoom(), 17), duration: 600 });
+      return;
+    }
+    const s = r?.stops.find((x) => x.id === id) ?? state.nearby.find((x) => x.id === id);
+    selectSpot(id, s);
   }));
 }
 
@@ -1047,6 +1091,53 @@ function stopsNearHtml(r: api.Route): string {
       <button class="btn ghost from-stop" data-i="${i}" type="button">${esc(t("walkFromHere"))}</button></li>`).join("")}</ul></div>`;
 }
 
+/** カフェ・レストラン（id が「food:」で始まる。名所ではないので、解説やスタンプはない） */
+const isFood = (id: string) => id.startsWith("food:");
+/** カフェの滞在 30分・レストラン 50分（目安） */
+const FOOD_STAY = { cafe: 30, restaurant: 50 } as const;
+const foodAsNearby = (x: api.FoodNear): api.Nearby => ({ id: x.id, name_ja: x.name, name_en: x.name_en, kind: x.kind, lat: x.lat, lon: x.lon, distanceM: x.m, known: false, stayMin: FOOD_STAY[x.kind] });
+/** 近くのカフェ・レストランは、ルートの名所（お店を除く）ごとに1回だけ聞く。お店を足したり外したりしても聞き直さない */
+const foodCache = new Map<string, api.FoodNear[]>();
+const foodAsked = new Set<string>();
+const foodKey = (r: api.Route) => r.stops.filter((s) => !isFood(s.id)).map((s) => s.id).join(",");
+async function loadFoodNear(r: api.Route) {
+  const key = foodKey(r);
+  if (foodAsked.has(key)) return;
+  foodAsked.add(key);
+  try {
+    const { food } = await api.foodNear(r.stops.filter((s) => !isFood(s.id)).slice(0, 16).map((s) => [s.lat, s.lon]));
+    foodCache.set(key, food ?? []);
+    if (state.routes[state.activeRoute] && foodKey(state.routes[state.activeRoute]) === key) renderRoute();
+  } catch { /* 取れなければ出さない */ }
+}
+/** 料理の種類（OpenStreetMap の cuisine）を、よくあるものだけ言葉にする */
+const CUISINE_JA: Record<string, string> = { ramen: "ラーメン", japanese: "和食", sushi: "寿司", soba: "そば", udon: "うどん", noodle: "麺", coffee_shop: "コーヒー", italian: "イタリアン", chinese: "中華", curry: "カレー", burger: "ハンバーガー", yakiniku: "焼肉", tempura: "天ぷら", donburi: "丼", okonomiyaki: "お好み焼き", pizza: "ピザ", french: "フレンチ", korean: "韓国料理", cake: "ケーキ", tea: "お茶", ice_cream: "アイス", western: "洋食", sweets: "甘味", japanese_sweets: "和菓子", wagashi: "和菓子", izakaya: "居酒屋", yakitori: "焼き鳥", tonkatsu: "とんかつ", bakery: "パン", sandwich: "サンドイッチ", steak_house: "ステーキ", seafood: "海鮮", kaiseki: "懐石", gyudon: "牛丼", chicken: "チキン", indian: "インド料理", thai: "タイ料理" };
+const cuisineOf = (c: string | null, lang: "ja" | "en") => {
+  if (!c) return "";
+  const parts = c.split(/[;,]/).map((x) => x.trim().toLowerCase()).filter(Boolean).slice(0, 2);
+  return lang === "en" ? parts.map((x) => x.replace(/_/g, " ")).join(", ") : parts.map((x) => CUISINE_JA[x]).filter(Boolean).join("・");
+};
+/**
+ * 「近くのカフェ・レストラン」：ルートの名所から 300m 以内のお店（OpenStreetMap）。「＋追加」で名所と同じようにルートに入る
+ * （カフェは 30分・レストランは 50分の滞在として計算）。もうルートに入っているお店は出さない
+ */
+function foodNearHtml(r: api.Route): string {
+  const key = foodKey(r);
+  const list = foodCache.get(key);
+  if (!list) { loadFoodNear(r); return ""; }
+  const inRoute = new Set(r.stops.map((s) => s.id));
+  const rest = list.filter((x) => !inRoute.has(x.id)).slice(0, 12);
+  if (!rest.length) return "";
+  const lang = getLang();
+  return `<div class="nearby food-near"><h4>${esc(t("foodNearTitle"))}</h4><p class="muted small">${esc(t("foodNearHint"))}</p><ul>${rest.map((x) => {
+    const cu = cuisineOf(x.cuisine, lang);
+    return `
+    <li><button class="stop nb-name" data-id="${esc(x.id)}" type="button"><b>${x.kind === "cafe" ? "☕" : "🍽"} ${esc(lang === "en" ? x.name_en ?? x.name : x.name)}</b>
+      <small>${esc(t(x.kind === "cafe" ? "foodCafe" : "foodRestaurant"))}${cu ? ` ・ ${esc(cu)}` : ""} ・ ${esc(t("stopsNearDist"))} ${x.m}m</small></button>
+      <button class="btn add-stop add-food" data-id="${esc(x.id)}" type="button">${esc(t("addStop"))}</button></li>`;
+  }).join("")}</ul><p class="muted small">${esc(t("foodNearNote"))}</p></div>`;
+}
+
 /** ルートの下に出す、まだ入っていない近くの名所（近い順に12か所まで） */
 function nearbyHtml(r: api.Route): string {
   const inRoute = new Set(r.stops.map((s) => s.id));
@@ -1056,7 +1147,7 @@ function nearbyHtml(r: api.Route): string {
   return `<div class="nearby"><h4>${esc(t("nearbyTitle"))}</h4><p class="muted small">${esc(t("nearbyHint"))}</p><ul>${list.map((n) => `
     <li><button class="stop nb-name" data-id="${n.id}" type="button"><b>${esc(nameOf(n))}</b>
       <small>${esc(t(`kind_${n.kind}` as Key))} ・ ${esc(t("fromStartM"))} ${dist(n.distanceM)}${n.known ? ` ・ <span class="badge">★ ${esc(t("knownBadge"))}</span>` : ""}</small></button>
-      <button class="btn ghost add-stop" data-id="${n.id}" type="button">${esc(t("addStop"))}</button></li>`).join("")}</ul></div>`;
+      <button class="btn add-stop" data-id="${n.id}" type="button">${esc(t("addStop"))}</button></li>`).join("")}</ul></div>`;
 }
 
 /** 案の説明文（サーバーの texts と同じ書き方。「＋追加」で名所が変わったときに作り直す） */
@@ -1110,7 +1201,8 @@ function replaceRoute(r: api.Route, nr: api.Route) {
  * ③で決めた時間をこえるときは、何分こえるかを伝えて、追加してよいかを聞く
  */
 function addStop(r: api.Route, x: api.Nearby) {
-  const stayMin = Math.round(x.stayMin * (r.variant === "relaxed" ? 1.5 : 1));
+  // カフェ・レストランの滞在は、ゆったりコースでも同じ
+  const stayMin = isFood(x.id) ? x.stayMin : Math.round(x.stayMin * (r.variant === "relaxed" ? 1.5 : 1));
   const added: api.Stop = { id: x.id, name_ja: x.name_ja, name_en: x.name_en, kind: x.kind as api.Stop["kind"], lat: x.lat, lon: x.lon, arriveMin: 0, stayMin };
   // 始めの名所が決まっているとき（歩く時間 0 分で始まる）は、その前には入れない
   const pts = [state.start as { lat: number; lon: number }, ...r.stops];
@@ -1132,7 +1224,8 @@ function addStop(r: api.Route, x: api.Nearby) {
 function removeStop(r: api.Route, id: string) {
   const s = r.stops.find((x) => x.id === id);
   if (!s || r.stops.length <= 1) return;
-  if (!state.nearby.some((n) => n.id === id)) {
+  // カフェ・レストランは、外すと下の「近くのカフェ・レストラン」に自然に戻る
+  if (!isFood(id) && !state.nearby.some((n) => n.id === id)) {
     state.nearby.push({ id: s.id, name_ja: s.name_ja, name_en: s.name_en, kind: s.kind, lat: s.lat, lon: s.lon,
       distanceM: Math.round(walkM(state.start, s) / 1.3), known: false, stayMin: Math.round(s.stayMin / (r.variant === "relaxed" ? 1.5 : 1)) });
     state.nearby.sort((a, b) => a.distanceM - b.distanceM);

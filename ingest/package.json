@@ -11,7 +11,8 @@
     "enrich": "tsx src/enrich.ts",
     "typecheck": "tsc -p .",
     "test": "tsx --test src/*.test.ts",
-    "stops": "tsx src/stops.ts"
+    "stops": "tsx src/stops.ts",
+    "food": "tsx src/food.ts"
   },
   "dependencies": {
     "pg": "^8.16.0",

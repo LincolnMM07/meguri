@@ -158,10 +158,15 @@ fieldset.step:disabled .chip, fieldset.step:disabled input, fieldset.step:disabl
 .nearby ul { list-style: none; padding: 0; margin: 6px 0; }
 .nearby li { display: flex; gap: 6px; align-items: center; margin: 0 0 4px; }
 .nearby li .nb-name { flex: 1; min-width: 0; }
-.nearby .add-stop { flex: none; padding: 6px 10px; font-size: 13px; }
 .nearby .badge { color: #b8860b; font-weight: 600; }
-.remove-stop { border: 0; background: none; color: #888; font-size: 12px; cursor: pointer; margin-left: 6px; padding: 2px 4px; }
-.remove-stop:hover { color: var(--accent); }
+/* ルートの名所の「✕ 外す」と、一覧の「＋追加」：同じ大きさで、色で見分ける（外す＝赤、追加＝緑） */
+.stop-row { display: flex; gap: 6px; align-items: stretch; }
+.stop-row .stop { flex: 1; min-width: 0; }
+.btn.remove-stop, .btn.add-stop { flex: none; padding: 8px 12px; font-size: 14px; font-weight: 700; white-space: nowrap; align-self: center; }
+.btn.remove-stop { background: #fdecea; border-color: #e5a29b; color: #b3261e; }
+.btn.remove-stop:hover { background: #f9d6d2; }
+.btn.add-stop { background: #e6f4ea; border-color: #93c9a3; color: #1e7b3a; }
+.btn.add-stop:hover { background: #cfead8; }
 .stops-near .nb-name b, .stops-near .nb-name small { display: block; }
 .stops-near .nb-name small { color: #777; }
 .stops-near .from-stop { flex: none; padding: 6px 10px; font-size: 13px; }

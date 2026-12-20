@@ -81,6 +81,10 @@ export type Suggest = { id: string; name_ja: string; name_en: string | null; lat
 export type StopNear = { kind: "station" | "bus"; name: string; name_en: string | null; lat: number; lon: number; m: number };
 export const stopsNear = (pts: Array<[number, number]>) =>
   fetch(`/api/stops-near?${new URLSearchParams({ pts: pts.map((p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(";") })}`).then(json<{ stops: StopNear[] }>);
+/** ルートの近くのカフェ・レストラン（m＝いちばん近い名所までの距離） */
+export type FoodNear = { id: string; kind: "cafe" | "restaurant"; name: string; name_en: string | null; cuisine: string | null; lat: number; lon: number; m: number };
+export const foodNear = (pts: Array<[number, number]>) =>
+  fetch(`/api/food-near?${new URLSearchParams({ pts: pts.map((p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(";") })}`).then(json<{ food: FoodNear[] }>);
 export const themeTop = (theme: string) =>
   fetch(`/api/theme-top?${new URLSearchParams({ theme })}`).then(json<{ results: Array<{ id: string; name_ja: string; name_en: string | null; kind: string; lat: number; lon: number }> }>);
 export const checkin = (body: { deviceId: string; placeId: string; lat: number; lon: number }) =>
