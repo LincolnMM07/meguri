@@ -23,3 +23,9 @@ jobs:
           npm test -w web
       - name: 画面を組み立てる
         run: npm run build -w web
+      - name: 画面のテスト（ブラウザで押して確かめる：地名で探す・ルート・名所の追加と外し・もっと見る）
+        env:
+          E2E_BUNDLED: "1"
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e -w web

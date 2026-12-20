@@ -8,6 +8,8 @@ web/public/data/*.json
 web/public/data/*.geojson
 web/public/data/cells/
 infra/cdk.out/
+web/test-results/
+web/playwright-report/
 cdk.context.json
 web/public/data/*.pmtiles
 # 聖地の調べもの：ファンのサイトの情報を含むので、手元だけに置く（許可を取っていないので配らない）
