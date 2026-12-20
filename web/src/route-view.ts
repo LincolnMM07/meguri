@@ -4,7 +4,7 @@ import * as api from "./api";
 import { getLang, t, type Key } from "./i18n";
 import { foodAsNearby, foodByStop, isFood } from "./food";
 import { useGpsStart } from "./main";
-import { geolocate, map } from "./map";
+import { geolocate, map, previewPlace } from "./map";
 import { composeHits, fmtMin, mergeNearby, timeLabel } from "./route-calc";
 import { selectSpot } from "./spot-view";
 import { chosen, form, state, stepOk, type StartKey } from "./state";
@@ -206,10 +206,20 @@ export function renderRoute() {
         box.innerHTML = list.length
           ? list.map((x, i) => `<button class="geo-hit" type="button" data-i="${i}"><b>${esc(x.name)}</b><small>${esc(x.detail)}</small></button>`).join("")
             + (!more && left > 0 ? `<button class="link more-hits" type="button">${esc(t("showMore", { n: left }))}</button>` : "")
+            + (list.length ? `<p class="muted small">${esc(t("geoPreviewHint"))}</p>` : "")
             + (credit ? `<p class="muted small">${esc(t("geoCredit2"))}</p>` : "")
           : `<p class="muted small">${esc(t("geoNone"))}</p>`;
+        // 候補にマウスを乗せる（キーボードのフォーカスも）と、地図でその場所を確かめられる。離れると印を消す
+        box.querySelectorAll<HTMLButtonElement>(".geo-hit").forEach((b) => {
+          const show = () => { const x = list[Number(b.dataset.i)]; if (x) previewPlace({ lat: x.lat, lon: x.lon }); };
+          b.addEventListener("mouseenter", show);
+          b.addEventListener("focus", show);
+          b.addEventListener("mouseleave", () => previewPlace(null));
+          b.addEventListener("blur", () => previewPlace(null));
+        });
         box.querySelectorAll<HTMLButtonElement>(".geo-hit").forEach((b) => b.addEventListener("click", () => {
           const x = list[Number(b.dataset.i)];
+          previewPlace(null);
           // 選んだ駅・地名・名所から歩き始める（その場所を出発地点にする）
           state.area = "exact";
           setStart("spot", x.lat, x.lon, { ja: x.name, en: x.name });

@@ -12,6 +12,7 @@ import { coveredNames } from "../../ingest/src/area.js";
 import worksJson from "../../ingest/data/works.json" with { type: "json" };
 import seichiWorksJson from "../../ingest/data/seichi_works.json" with { type: "json" };
 import { USER_SPOT, REPORT_REASONS, cleanName, hideByVotes } from "./userspots.js";
+import { shapeGeo, type GeoRow } from "./geocode.js";
 import { haversineM, WORK_TYPES, isTagTheme, isWorkTag, nearbyList, parseTheme, planRoutes, tagsOf, TAG_THEMES, type Candidate, type Kind, type Pace } from "./route.js";
 
 export type Config = { checkinRadiusM: number };
@@ -74,14 +75,15 @@ export function createApp(db: pg.Pool, config: Config) {
         headers: { "User-Agent": "Meguri/0.3 (https://d3q2pdl2rn8h1g.cloudfront.net; walking-route portfolio app)" }, signal: AbortSignal.timeout(8000),
       });
       if (!r.ok) throw new Error("busy");
-      return (await r.json()) as Array<{ display_name: string; name?: string; lat: string; lon: string }>;
+      return (await r.json()) as GeoRow[];
     };
     try {
       let rows = await ask(q);
       // 番地まで書いた住所は見つからないことが多いので、番地を外して町の名前でもう一度だけ探す
       const town = q.normalize("NFKC").replace(/[0-9０-９-－ー丁目番地号の\s]+$/u, "").replace(/\d.*$/, "").trim();
       if (!rows.length && town.length >= 2 && town !== q) rows = await ask(town);
-      const results = rows.map((x) => ({ name: x.name || x.display_name.split(",")[0], detail: x.display_name.split(",").slice(0, 4).join(",").slice(0, 80), lat: Number(x.lat), lon: Number(x.lon) }));
+      // 種類と住所を付け、同じ表示のものは1つにまとめる（geocode.ts）
+      const results = shapeGeo(rows);
       if (geoCache.size > 500) geoCache.clear();
       geoCache.set(q, results);
       return c.json({ results });

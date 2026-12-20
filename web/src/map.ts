@@ -19,5 +19,12 @@ export const map = new maplibregl.Map({
 });
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Wikidata (CC0) / Wikipedia (CC BY-SA)" }), "bottom-right");
+/** 地名の候補にマウスを乗せたときの、地図の場所の印（選ぶ前に、どこかを確かめるため）。null で消す */
+export function previewPlace(p: { lat: number; lon: number } | null) {
+  const src = map.getSource("geo-preview") as import("maplibre-gl").GeoJSONSource | undefined;
+  if (!src) return;
+  src.setData(p ? { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [p.lon, p.lat] } } : { type: "FeatureCollection", features: [] });
+  if (p) map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 14), duration: 300 });
+}
 export const geolocate = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true });
 map.addControl(geolocate, "top-right");

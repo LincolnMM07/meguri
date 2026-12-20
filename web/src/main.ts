@@ -87,6 +87,10 @@ map.on("load", async () => {
   map.addSource("start", { type: "geojson", data: startFeature() });
   map.addLayer({ id: "start", type: "circle", source: "start",
     paint: { "circle-color": "#222", "circle-radius": 10, "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+  // 地名の候補にマウスを乗せたときの印（オレンジの丸）
+  map.addSource("geo-preview", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id: "geo-preview", type: "circle", source: "geo-preview",
+    paint: { "circle-color": "#f29d38", "circle-radius": 12, "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
   map.addLayer({ id: "start-label", type: "symbol", source: "start",
     layout: { "text-font": ["Noto Sans Regular"], "text-field": "S", "text-size": 12, "text-allow-overlap": true }, paint: { "text-color": "#fff" } });
 

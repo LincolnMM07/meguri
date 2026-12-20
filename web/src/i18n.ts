@@ -201,6 +201,7 @@ const dict = {
   around: { ja: "付近", en: " area" },
   areaHint: { ja: "地名・駅・名所で探す（例：奈良、金沢駅）", en: "Search a place (e.g. Nara, Kanazawa Station)" },
   geoCredit2: { ja: "地名の検索：OpenStreetMap（Nominatim）", en: "Place search by OpenStreetMap (Nominatim)" },
+  geoPreviewHint: { ja: "候補にマウスを乗せると、地図で場所を確かめられます。押すと、そこから歩き始めます。", en: "Hover a result to see it on the map. Tap to start walking from there." },
   chip_any: { ja: "人気の場所", en: "Popular" },
   chip_temple: { ja: "お寺", en: "Temples" },
   chip_shrine: { ja: "神社", en: "Shrines" },
