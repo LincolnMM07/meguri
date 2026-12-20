@@ -220,6 +220,7 @@ async function main() {
     for (const p of r.places) prefOf.set(p.id, { ja: a.name_ja, en: a.name_en.replace(/ Prefecture$/, "") });
   }
   console.log(`入れるスポット ${places.length} 件（日本語の記事がない・場所でないので除いたもの ${skipped} 件）`);
+  console.log(`人気：読まれた回数があるもの ${places.length - noPageviews} 件・ないもの ${noPageviews} 件（ないものは 0）`);
 
   await db.query("BEGIN");
   // 出典（まとめて）

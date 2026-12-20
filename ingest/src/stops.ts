@@ -1,14 +1,21 @@
 /**
  * 駅・バス停を倉庫（stops の表）に入れる。中身は毎回すべて入れかえる。
  * 先に、地図ファイルから取り出しておく：python -I ingest/scripts/pbf_stops.py <.osm.pbf> <.stops.json>
- * 使い方：npm run stops -w ingest -- <.stops.json（ingest フォルダからの場所）>
+ * 使い方：npm run stops -w ingest [-- <.stops.json（ingest フォルダからの場所）>]
+ * ファイルを書かないときは、cache/pbf の中でいちばん新しい .stops.json を使う
  */
 import "dotenv/config";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import pg from "pg";
 import { sslFor } from "../../api/src/db.js";
 
-const file = process.argv[2];
+const newest = () => {
+  const dir = "cache/pbf";
+  if (!existsSync(dir)) return undefined;
+  return readdirSync(dir).filter((f) => f.endsWith(".stops.json")).map((f) => `${dir}/${f}`)
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+};
+const file = process.argv[2] ?? newest();
 if (!file || !existsSync(file)) throw new Error(`駅・バス停のファイルが見つかりません：${file ?? "（指定なし）"}`);
 const { stops } = JSON.parse(readFileSync(file, "utf-8")) as { stops: Array<["station" | "bus", string, string | null, number, number]> };
 if (!stops.length) throw new Error("駅・バス停のファイルが空です");
