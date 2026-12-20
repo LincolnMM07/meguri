@@ -89,6 +89,54 @@ test("王道はよく知られている半分、穴場は残りの半分から�
   assert.ok(routes[1].stops.every((s) => !known.has(s.id)));
 });
 
+// 穴場の埋め合わせを試す名所：よく知られた4つ（K）は出発地点の近くに並び、
+// あまり知られていない4つ（H）は、1つだけ近くて、残りは歩いて行けないほど遠い
+const fill: Candidate[] = [
+  c("K1", 35.0020, 135.7800, { popularity: 50 }), c("K2", 35.0040, 135.7800, { popularity: 60 }),
+  c("K3", 35.0060, 135.7800, { popularity: 70 }), c("K4", 35.0080, 135.7800, { popularity: 80 }),
+  c("H1", 35.0000, 135.7820, { popularity: 1 }),
+  c("H2", 35.2000, 135.7800, { popularity: 1 }), c("H3", 35.2100, 135.7800, { popularity: 1 }), c("H4", 35.2200, 135.7800, { popularity: 1 }),
+];
+const fillStart = { lat: 35.0, lon: 135.78 };
+
+test("穴場は、あまり知られていない名所で時間が余ったら、王道で使わなかった名所で埋める", () => {
+  const routes = planRoutes(fill, { start: fillStart, minutes: 120, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: false });
+  const classic = routes.find((r) => r.variant === "classic")!;
+  const hidden = routes.find((r) => r.variant === "hidden")!;
+  // 王道は時間で止まり、よく知られた名所が1つ残る
+  assert.ok(classic.stops.length < 4, classic.stops.map((s) => s.id).join());
+  // 穴場は、近くの H1 を先に入れ、そのあと王道で使わなかった K で埋める
+  assert.equal(hidden.stops[0].id, "H1");
+  assert.ok(hidden.stops.length > 1, hidden.stops.map((s) => s.id).join());
+  assert.ok(hidden.stops.slice(1).every((s) => s.id.startsWith("K")));
+  // 王道と同じ名所は使わず、時間の1割までの超過に収まる
+  const used = new Set(classic.stops.map((s) => s.id));
+  assert.ok(hidden.stops.every((s) => !used.has(s.id)));
+  assert.ok(hidden.totalMin <= 120 * OVERRUN, String(hidden.totalMin));
+});
+
+test("あまり知られていない名所で時間が足りるときは、穴場に、よく知られた名所を入れない", () => {
+  const routes = planRoutes(fill, { start: fillStart, minutes: 45, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: false });
+  const hidden = routes.find((r) => r.variant === "hidden")!;
+  assert.deepEqual(hidden.stops.map((s) => s.id), ["H1"]);
+});
+
+test("混雑を避けるときは、穴場の埋め合わせでも、いちばん知られている名所を使わない", () => {
+  // いちばん知られている2つ（A・B）を、出発地点のすぐそばに置く
+  const crowd: Candidate[] = [
+    c("A", 35.0005, 135.7800, { popularity: 99 }), c("B", 35.0010, 135.7800, { popularity: 98 }),
+    c("C", 35.0060, 135.7800, { popularity: 60 }), c("D", 35.0080, 135.7800, { popularity: 50 }),
+    c("H1", 35.0000, 135.7820, { popularity: 1 }),
+    c("H2", 35.2000, 135.7800, { popularity: 1 }), c("H3", 35.2100, 135.7800, { popularity: 1 }), c("H4", 35.2200, 135.7800, { popularity: 1 }),
+  ];
+  for (const minutes of [60, 120, 240]) {
+    const routes = planRoutes(crowd, { start: fillStart, minutes, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: true });
+    for (const r of routes.filter((x) => x.variant !== "relaxed")) {
+      assert.ok(r.stops.every((s) => s.id !== "A" && s.id !== "B"), `${minutes} ${r.variant} ${r.stops.map((s) => s.id).join()}`);
+    }
+  }
+});
+
 test("合う名所が少ない（作品の舞台など）ときは、王道で全部をめぐる", () => {
   const two = cands.slice(0, 2);
   const routes = planRoutes(two, { start, minutes: 600, pace: "normal", kinds: null, historyBoost: false, avoidCrowds: false });

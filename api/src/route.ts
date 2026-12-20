@@ -3,7 +3,8 @@
  *
  * 使う人が「なぜこの順番か」を分かるように、決め方を簡単にしている：
  *   1. テーマに合う名所を、よく知られている順（人気＝Wikipedia で読まれた回数）に並べ、上の半分と下の半分に分ける
- *      王道＝上の半分／穴場＝下の半分（王道と同じ名所は使わない）／ゆったり＝王道と同じ名所を、長めの滞在でめぐる
+ *      王道＝上の半分／穴場＝下の半分（王道と同じ名所は使わない。下の半分で時間が余ったら、王道で使わなかった上の半分で埋める）
+ *      ／ゆったり＝王道と同じ名所を、長めの滞在でめぐる
  *   2. めぐる順は「今いる所から、いちばん近い名所へ」。時間に収まらないときは、次に近い名所を見る
  *   3. ルートに入らなかった近くの名所は、画面の下に近い順で出し、使う人が「＋追加」で入れられる（nearbyList）
  *
@@ -78,13 +79,19 @@ export function splitByFame(pool: Candidate[]) {
 /** 合う名所がこれより少ないとき（作品の舞台など）は、王道・ゆったりで全部を使う。半分に分けると1〜2か所のルートになってしまうため */
 export const SMALL_POOL = 6;
 
-/** 案ごとに使う名所。混雑を避けるときは、王道・ゆったりから、いちばん知られている 1/4 を外す */
-function poolFor(cands: Candidate[], req: RouteRequest, variant: Variant): Candidate[] {
+/**
+ * 案ごとに使う名所を、使う順の段に分けて返す。前の段を使い切っても時間が残ったら、次の段から足す。
+ * 混雑を避けるときは、王道・ゆったりから、いちばん知られている 1/4 を外す。
+ * 穴場は、あまり知られていない半分を先に使い、それでも時間が残ったら、よく知られている半分で埋める
+ * （合う名所が少ない所で、穴場だけ時間が大きく余るのを防ぐ。王道と同じ名所は、buildRoute の exclude で外れる）
+ */
+function poolFor(cands: Candidate[], req: RouteRequest, variant: Variant): Candidate[][] {
   const pool = themePool(cands, req);
   const { known, quiet } = splitByFame(pool);
-  if (variant === "hidden") return quiet;
-  if (pool.length < SMALL_POOL) return pool;
-  return req.avoidCrowds ? known.slice(Math.floor(known.length / 2)).concat(quiet.slice(0, Math.floor(known.length / 2))) : known;
+  // 混雑を避けるときは、埋めるほうでも、いちばん知られている 1/4 は使わない
+  if (variant === "hidden") return [quiet, req.avoidCrowds ? known.slice(Math.floor(known.length / 2)) : known];
+  if (pool.length < SMALL_POOL) return [pool];
+  return [req.avoidCrowds ? known.slice(Math.floor(known.length / 2)).concat(quiet.slice(0, Math.floor(known.length / 2))) : known];
 }
 
 /** ゆったりコースの滞在は、ゆったりの倍率だけを使う（歩くペースの倍率と重ねると、1か所で時間を使い切るため） */
@@ -103,19 +110,22 @@ export function buildRoute(cands: Candidate[], req: RouteRequest, variant: Varia
   const origin: LatLon = firstC ?? req.start;
   // 指定の時間の1割までは、はみ出してもよい（最初の名所の滞在が長くて、次が1〜2分の差で入らないのを防ぐ）
   const budget = req.minutes * OVERRUN - breakMin - (firstC ? stay(firstC) + walk(req.start, firstC).minutes : 0);
-  const left = poolFor(cands, req, variant).filter((c) => c !== firstC && !exclude.has(c.id));
+  const tiers = poolFor(cands, req, variant).map((t) => t.filter((c) => c !== firstC && !exclude.has(c.id)));
 
-  // 近い順：今いる所から、いちばん近い名所へ行く。時間に収まらなければ、次に近い名所を見る
+  // 近い順：今いる所から、いちばん近い名所へ行く。時間に収まらなければ、次に近い名所を見る。
+  // 段が分かれているとき（穴場）は、前の段で入る名所がなくなってから、次の段を見る
   const order: Candidate[] = [];
   let here: LatLon = origin, used = 0;
-  for (;;) {
-    left.sort((a, b) => walk(here, a).minutes - walk(here, b).minutes);
-    const i = left.findIndex((c) => used + walk(here, c).minutes + stay(c) <= budget);
-    if (i < 0) break;
-    const [c] = left.splice(i, 1);
-    used += walk(here, c).minutes + stay(c);
-    order.push(c);
-    here = c;
+  for (const left of tiers) {
+    for (;;) {
+      left.sort((a, b) => walk(here, a).minutes - walk(here, b).minutes);
+      const i = left.findIndex((c) => used + walk(here, c).minutes + stay(c) <= budget);
+      if (i < 0) break;
+      const [c] = left.splice(i, 1);
+      used += walk(here, c).minutes + stay(c);
+      order.push(c);
+      here = c;
+    }
   }
   if (order.length === 0 && !firstC) return null;
 
