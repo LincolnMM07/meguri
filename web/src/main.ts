@@ -42,6 +42,8 @@ const state = {
   selected: null as string | null,
   /** 本当の現在地（スタンプにだけ使う）。テスト用のタップでも決められる */
   me: null as { lat: number; lon: number } | null,
+  /** 現在地の誤差（m）。パソコンはネットの接続から出すので、何十km もずれることがある */
+  meAcc: Infinity,
   /** ユーザーが登録した聖地（見えている範囲の分） */
   userSpots: new Map<number, api.UserSpot>(),
   selectedUser: null as number | null,
@@ -88,7 +90,7 @@ map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribut
 const geolocate = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true });
 map.addControl(geolocate, "top-right");
 geolocate.on("geolocate", (e: GeolocationPosition) => {
-  if (!state.devPick && !state.manualStart) state.me = { lat: e.coords.latitude, lon: e.coords.longitude };
+  if (!state.devPick && !state.manualStart) { state.me = { lat: e.coords.latitude, lon: e.coords.longitude }; state.meAcc = e.coords.accuracy; }
   // 聖地を登録する画面や、登録された聖地の画面は、現在地がわかったら作り直す（ボタンが押せるようになる）
   // 入力中の文字が消えないように、変わったときだけ作り直す
   if (state.registering && !document.querySelector("#us-form")) renderSpot();
@@ -99,9 +101,7 @@ geolocate.on("geolocate", (e: GeolocationPosition) => {
   }
   if (state.waitGpsStart) {
     state.waitGpsStart = false;
-    setStart("gps", e.coords.latitude, e.coords.longitude, null, false);
-    state.area = "gps";
-    renderRoute();
+    useGpsStart(e.coords.latitude, e.coords.longitude, e.coords.accuracy);
   }
 });
 // 現在地ボタンをもう一度押したら、GPS の現在地に戻す
@@ -240,6 +240,35 @@ function startFeature(): GeoJSON.Feature {
 }
 
 /** 出発地点を決める。前のルートは消す（出発地点が変わると意味がなくなるので） */
+/** 現在地から歩く。誤差が大きいとき（パソコンなど）は、ずれた場所から作らないで、駅名を入れてもらう */
+const GPS_MAX_ERROR_M = 2000;
+function useGpsStart(lat: number, lon: number, accuracy: number) {
+  if (accuracy > GPS_MAX_ERROR_M) {
+    state.routeNotice = { ja: `現在地がうまく取れませんでした（誤差 約${Math.round(accuracy / 1000)}km）。パソコンでは、ネットの接続から大まかな場所を出すため、大きくずれることがあります。上の欄に駅名や地名を入れてください。`,
+      en: `Could not get your location accurately (off by about ${Math.round(accuracy / 1000)} km). Computers often guess location from the network. Please type a station or place name above.` };
+    renderRoute();
+    return;
+  }
+  setStart("gps", lat, lon, null, false);
+  state.area = "gps";
+  renderRoute();
+}
+
+/** 地名・駅・名所を探す：めぐりの名所（すぐ出る）と、住所・地名（OpenStreetMap）の両方から */
+async function findPlaces(q: string) {
+  const lang = getLang();
+  const [mine, geo] = await Promise.all([api.search(q).catch(() => ({ results: [] })), q.length >= 2 ? api.geocode(q).catch(() => ({ results: [], error: "busy" })) : Promise.resolve({ results: [] })]);
+  const hits = [
+    ...mine.results.slice(0, 3).map((x) => ({ name: lang === "en" ? x.name_en ?? x.name_ja : x.name_ja, detail: t(`kind_${x.kind}` as Key), lat: x.lat, lon: x.lon })),
+    ...geo.results.slice(0, 4).map((x) => ({ name: x.name, detail: x.detail, lat: x.lat, lon: x.lon })),
+  ];
+  // 候補を選ばずにルートを作るときに使う1件：名前がぴったり合うもの → 地名の1番目 → めぐりの名所の1番目
+  const best = hits.find((x) => x.name === q) ?? (geo.results[0] ? hits[Math.min(mine.results.length, 3)] : hits[0]);
+  return { hits, best, credit: geo.results.length > 0 };
+}
+/** 欄に書いたまま、まだ候補を選んでいない言葉（画面を描き直しても消さない） */
+let geoText = "";
+
 function setStart(key: StartKey, lat: number, lon: number, name: api.Bilingual | null, fly = true, placeId?: string) {
   state.start = { key, lat, lon, name, placeId };
   (map.getSource("start") as GeoJSONSource | undefined)?.setData(startFeature());
@@ -650,7 +679,7 @@ function renderRoute() {
         <button type="button" class="chip ${state.area === "map" ? "on" : ""}" data-area="map">🗺 ${esc(t("area_map"))}</button>
         <button type="button" class="chip ${state.area === "gps" ? "on" : ""}" data-area="gps">📍 ${esc(t("area_gps"))}</button>
       </div>
-      <div class="geo-row"><input id="geo-q" type="search" maxlength="80" placeholder="${esc(t("areaHint"))}"/><button class="btn ghost" id="geo-btn" type="button">${esc(t("geoSearch"))}</button></div>
+      <div class="geo-row"><input id="geo-q" type="search" maxlength="80" value="${esc(geoText)}" placeholder="${esc(t("areaHint"))}"/><button class="btn ghost" id="geo-btn" type="button">${esc(t("geoSearch"))}</button></div>
       <div id="geo-results"></div>
       <p class="area-now">${esc(t("area_now"))}<b id="area-label">${esc(areaLabel())}</b></p>
 
@@ -709,7 +738,7 @@ function renderRoute() {
     if (b.dataset.area === "map") { state.area = "map"; renderRoute(); return; }
     // 現在地：すでに GPS を追っているなら、その現在地を使う（ボタンを押すと追跡が止まってしまうので）
     const watching = (geolocate as unknown as { _watchState?: string })._watchState !== "OFF";
-    if (watching && state.me && !state.manualStart) { state.area = "gps"; setStart("gps", state.me.lat, state.me.lon, null); renderRoute(); return; }
+    if (watching && state.me && !state.manualStart) { useGpsStart(state.me.lat, state.me.lon, state.meAcc); return; }
     state.waitGpsStart = true; geolocate.trigger();
   }));
   // 何を見たい？
@@ -732,13 +761,9 @@ function renderRoute() {
     saveForm(f);
     box.innerHTML = `<p class="muted small">${esc(t("making"))}</p>`;
     try {
-      const [mine, geo] = await Promise.all([api.search(q).catch(() => ({ results: [] })), q.length >= 2 ? api.geocode(q).catch(() => ({ results: [], error: "busy" })) : Promise.resolve({ results: [] })]);
-      const hits = [
-        ...mine.results.slice(0, 3).map((x) => ({ name: lang === "en" ? x.name_en ?? x.name_ja : x.name_ja, detail: t(`kind_${x.kind}` as Key), lat: x.lat, lon: x.lon })),
-        ...geo.results.slice(0, 4).map((x) => ({ name: x.name, detail: x.detail, lat: x.lat, lon: x.lon })),
-      ];
+      const { hits, credit } = await findPlaces(q);
       box.innerHTML = hits.length
-        ? hits.map((x, i) => `<button class="geo-hit" type="button" data-i="${i}"><b>${esc(x.name)}</b><small>${esc(x.detail)}</small></button>`).join("") + (geo.results.length ? `<p class="muted small">${esc(t("geoCredit2"))}</p>` : "")
+        ? hits.map((x, i) => `<button class="geo-hit" type="button" data-i="${i}"><b>${esc(x.name)}</b><small>${esc(x.detail)}</small></button>`).join("") + (credit ? `<p class="muted small">${esc(t("geoCredit2"))}</p>` : "")
         : `<p class="muted small">${esc(t("geoNone"))}</p>`;
       box.querySelectorAll<HTMLButtonElement>(".geo-hit").forEach((b) => b.addEventListener("click", () => {
         const x = hits[Number(b.dataset.i)];
@@ -746,11 +771,13 @@ function renderRoute() {
         state.area = "exact";
         setStart("spot", x.lat, x.lon, { ja: x.name, en: x.name });
         state.firstId = null;
+        geoText = "";
         renderRoute();
       }));
     } catch { box.innerHTML = `<p class="muted small">${esc(t("geoBusy"))}</p>`; }
   };
   $("#geo-btn").addEventListener("click", geoRun);
+  ($("#geo-q") as HTMLInputElement).addEventListener("input", (e) => { geoText = (e.target as HTMLInputElement).value; });
   ($("#geo-q") as HTMLInputElement).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); geoRun(); } });
   // 全国から選ぶ：テーマ（作品）に合う場所を、人気の順に
   document.querySelector("#btn-top")?.addEventListener("click", async () => {
@@ -872,6 +899,16 @@ async function doPlan(f: HTMLFormElement) {
   const btn = f.querySelector("button[type=submit]") as HTMLButtonElement;
   btn.disabled = true; btn.textContent = t("making");
   try {
+    // 欄に駅名などを書いたまま、候補を選ばずに押したとき：書いた場所を探して、そこから歩く（地図で見ている場所から作らない）
+    const typed = geoText.trim();
+    if (typed) {
+      const { best } = await findPlaces(typed);
+      if (!best) { toast(t("geoNone")); renderRoute(); return; }
+      geoText = "";
+      state.area = "exact";
+      setStart("spot", best.lat, best.lon, { ja: best.name, en: best.name }, false);
+      state.firstId = null;
+    }
     // 地図の場所・地名でめぐるときは、出発地点を選ばない（サーバーが、その地域の名所から始める）
     const c = map.getCenter();
     const where = state.area === "map" ? { lat: c.lat, lon: c.lng, startPlaceId: null, startAt: "spot" as const }
