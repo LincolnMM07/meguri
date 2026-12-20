@@ -129,3 +129,15 @@ ALTER TABLE user_spot_reports ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_spots ADD COLUMN IF NOT EXISTS source    TEXT NOT NULL DEFAULT 'user';
 ALTER TABLE user_spots ADD COLUMN IF NOT EXISTS place_qid TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS user_spots_wd ON user_spots (work_key, place_qid) WHERE source = 'wikidata';
+
+-- 駅・バス停（OpenStreetMap の地図ファイルから。ingest/scripts/pbf_stops.py → ingest/src/stops.ts）
+-- 作品の舞台をめぐるルートで「近くの駅・バス停から歩く」を選ぶために使う
+CREATE TABLE IF NOT EXISTS stops (
+  id       SERIAL PRIMARY KEY,
+  kind     TEXT NOT NULL,                 -- station / bus
+  name     TEXT NOT NULL,
+  name_en  TEXT,
+  geom     GEOGRAPHY(Point, 4326) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS stops_geom ON stops USING GIST (geom);
+ALTER TABLE stops ENABLE ROW LEVEL SECURITY;
