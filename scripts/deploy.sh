@@ -25,6 +25,15 @@ fi
 echo "== 画面を作る"
 npm run build -w web
 
+# 地図のデータ（名所の点・区画ごとの解説）は GitHub に載せない手元のファイル。
+# 公開は、送らなかったファイルを本番から消すので、ないまま出すと本番の地図から名所が消える（2026-12-21 に起きた）
+for f in web/dist/data/meta.json web/dist/data/spots.pmtiles web/dist/data/cells; do
+  if [ ! -e "$f" ]; then
+    echo "地図のデータ（$f）がありません。web/public/data に置いてから流してください。止めます。" >&2
+    exit 1
+  fi
+done
+
 echo "== 本番との差を見る"
 DIFF="$(cd infra && npx cdk diff --profile "$PROFILE" -c budgetEmail="$EMAIL" 2>&1)" || { echo "$DIFF" >&2; echo "止めました：差を見られませんでした（AWS のログインを確かめてください）。" >&2; exit 1; }
 echo "$DIFF" | sed -n '/^Stack/,$p'
