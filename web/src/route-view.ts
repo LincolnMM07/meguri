@@ -5,7 +5,7 @@ import { getLang, t, type Key } from "./i18n";
 import { foodAsNearby, foodByStop, isFood } from "./food";
 import { useGpsStart } from "./main";
 import { geolocate, map, previewPlace } from "./map";
-import { composeHits, fmtMin, mergeNearby, timeLabel } from "./route-calc";
+import { composeHits, fmtMin, matchStarts, mergeNearby, timeLabel } from "./route-calc";
 import { selectSpot } from "./spot-view";
 import { chosen, form, state, stepOk, type StartKey } from "./state";
 import { scrollPanelTo, toast } from "./ui";
@@ -29,8 +29,14 @@ export async function findPlaces(q: string) {
   const lang = getLang();
   const [mine, geo] = await Promise.all([api.search(q).catch(() => ({ results: [] })), q.length >= 2 ? api.geocode(q).catch(() => ({ results: [], error: "busy" })) : Promise.resolve({ results: [] })]);
   // 最初に出すのは名所3件と地名4件。「もっと見る」で、名所（検索で出る分まで）と地名のすべてを出す
-  const mineAll = mine.results.map((x) => ({ name: lang === "en" ? x.name_en ?? x.name_ja : x.name_ja, detail: t(`kind_${x.kind}` as Key), lat: x.lat, lon: x.lon, icon: "📍" }));
-  const geoAll = geo.results.map((x) => ({ name: x.name, detail: x.detail, lat: x.lat, lon: x.lon, icon: x.icon ?? "📍" }));
+  type Hit = { name: string; detail: string; lat: number; lon: number; icon: string; bi?: api.Bilingual };
+  const mineAll: Hit[] = mine.results.map((x) => ({ name: lang === "en" ? x.name_en ?? x.name_ja : x.name_ja, detail: t(`kind_${x.kind}` as Key), lat: x.lat, lon: x.lon, icon: "📍" }));
+  // 名前が合う出発の駅を、地名の候補のいちばん上に出す。同じ駅を地名の検索でも見つけたときは、1つにする（500m 以内）
+  const stations: Hit[] = matchStarts(state.meta?.starts ?? [], q, lang);
+  const sameAsStation = (x: { name: string; lat: number; lon: number }) =>
+    stations.some((s) => (s.bi?.ja === x.name || s.bi?.en === x.name) && Math.abs(s.lat - x.lat) < 0.0045 && Math.abs(s.lon - x.lon) < 0.0055);
+  const geoAll: Hit[] = [...stations, ...geo.results.filter((x) => !sameAsStation(x))
+    .map((x) => ({ name: x.name, detail: lang === "en" ? x.detail_en ?? x.detail : x.detail, lat: x.lat, lon: x.lon, icon: x.icon ?? "📍" }))];
   return { ...composeHits(mineAll, geoAll, q), credit: geo.results.length > 0 };
 }
 /** 欄に書いたまま、まだ候補を選んでいない言葉（画面を描き直しても消さない） */
@@ -237,7 +243,7 @@ export function renderRoute() {
           previewPlace(null);
           // 選んだ駅・地名・名所から歩き始める（その場所を出発地点にする）
           state.area = "exact";
-          setStart("spot", x.lat, x.lon, { ja: x.name, en: x.name });
+          setStart("spot", x.lat, x.lon, x.bi ?? { ja: x.name, en: x.name });
           state.firstId = null;
           geoText = "";
           renderRoute();

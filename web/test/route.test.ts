@@ -3,7 +3,7 @@ import "./setup";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type * as api from "../src/api";
-import { composeHits, fmtMin, insertPos, mergeNearby, overNote, retime, storyOf, walkM } from "../src/route-calc";
+import { composeHits, fmtMin, insertPos, matchStarts, mergeNearby, overNote, retime, storyOf, walkM } from "../src/route-calc";
 
 // 京都駅のあたり（東へ約 1km ずつ並べた名所）
 const start = { lat: 34.985, lon: 135.758 };
@@ -138,4 +138,21 @@ test("近くの名所の「もっと見る」：同じ名所を2回入れず、�
   const merged = mergeNearby([n("A", 500), n("B", 3000)], [n("B", 3000), n("C", 12000), n("D", 1500)]);
   assert.deepEqual(merged.map((x) => x.id), ["A", "D", "B", "C"]);
   assert.deepEqual(mergeNearby([], []), []);
+});
+
+test("出発の駅は、日本語でも英語でも、「駅」「Station」やかっこの有無を問わずに見つかる", () => {
+  const starts = [
+    { key: "kyoto", ja: "京都駅", en: "Kyoto Station", group_ja: "京都市の中心", group_en: "Central Kyoto", lat: 34.98556, lon: 135.75861 },
+    { key: "gionshijo", ja: "祇園四条駅（京阪）", en: "Gion-Shijo Station (Keihan)", group_ja: "京都市の中心", group_en: "Central Kyoto", lat: 35.0038, lon: 135.772 },
+  ];
+  const [en] = matchStarts(starts, "kyoto station", "en");
+  assert.equal(en.name, "Kyoto Station");
+  assert.equal(en.detail, "Station · Central Kyoto");
+  assert.deepEqual(en.bi, { ja: "京都駅", en: "Kyoto Station" });
+  assert.equal(matchStarts(starts, "京都", "ja")[0]?.detail, "駅・京都市の中心");
+  assert.equal(matchStarts(starts, "Gion Shijo", "en")[0]?.name, "Gion-Shijo Station (Keihan)");
+  assert.equal(matchStarts(starts, "祇園四条", "ja")[0]?.name, "祇園四条駅（京阪）");
+  // 一部だけ合うものは出さない（地名の検索に任せる）
+  assert.equal(matchStarts(starts, "京", "ja").length, 0);
+  assert.equal(matchStarts(starts, "  ", "en").length, 0);
 });

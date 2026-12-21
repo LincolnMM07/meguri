@@ -157,7 +157,7 @@ const dict = {
   fee: { ja: "入場料", en: "Admission" },
   feeYes: { ja: "あり", en: "Charged" },
   feeNo: { ja: "なし", en: "Free" },
-  osmInfoNote: { ja: "営業時間・入場料は OpenStreetMap の情報（地図の書き方のまま）です。変わることがあるので、お出かけ前に公式サイトで確かめてください", en: "Hours and admission come from OpenStreetMap (as written there) and may be out of date. Check the official site before you go" },
+  osmInfoNote: { ja: "営業時間・入場料は OpenStreetMap の情報（地図の書き方のまま）です。変わることがあるので、お出かけ前に公式サイトで確かめてください。", en: "Hours and admission come from OpenStreetMap (as written there) and may be out of date. Check the official site before you go." },
   checkedOn: { ja: "確かめた日", en: "checked" },
   findFood: { ja: "近くで食事・カフェを探す（Googleマップ）", en: "Find food & cafes nearby (Google Maps)" },
   foodShort: { ja: "この近くの食事", en: "Food near here" },

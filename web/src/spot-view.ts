@@ -12,6 +12,11 @@ import { bindDevLoc, devLocButton, showTab, toast } from "./ui";
 import { $, KIND_COLOR, cellKey, esc, metersTo, nameOf, safeUrl } from "./util";
 
 // ---- 名所の解説（区画のファイル）----
+/** 区切りの記号を、言葉に合わせる（英語の中に「：」「（）」「・」を出さない） */
+const pu = () => getLang() === "en"
+  ? { colon: ": ", open: " (", close: ")", dot: " · ", sep: " · " }
+  : { colon: "：", open: "（", close: "）", dot: " ・ ", sep: "・" };
+
 /** 区画を1つ読む（同じ区画を2回読まない）。名所を押したときに、その名所の入った区画だけを読む */
 export function loadCell(key: string): Promise<void> {
   if (state.cells.has(key) || !state.meta?.cells[key]) return Promise.resolve();
@@ -72,10 +77,10 @@ export function renderUserSpot(el: HTMLElement, u: api.UserSpot) {
     <div class="spot-head">
       <span class="kind" style="background:${wd ? "#7b4fd6" : "#e0457b"}">★ ${esc(t(wd ? "wd_label" : "us_label"))}</span>
       <h2>${esc(u.name)}</h2>
-      <div class="muted">${esc(u.work_name)}${u.episode ? `・${esc(u.episode)}` : ""}</div>
+      <div class="muted">${esc(u.work_name)}${u.episode ? `${pu().sep}${esc(u.episode)}` : ""}</div>
     </div>
     ${wd ? `<p class="text">${esc(t("wd_note"))}</p>
-      <p class="sources">${esc(t("sources"))}：<a href="https://www.wikidata.org/wiki/${esc(u.work_key)}" target="_blank" rel="noopener">Wikidata（${esc(u.work_name)}）</a>${u.place_qid ? ` ・ <a href="https://www.wikidata.org/wiki/${esc(u.place_qid)}" target="_blank" rel="noopener">Wikidata（${esc(u.name)}）</a>` : ""}</p>`
+      <p class="sources">${esc(t("sources"))}${pu().colon}<a href="https://www.wikidata.org/wiki/${esc(u.work_key)}" target="_blank" rel="noopener">Wikidata${pu().open}${esc(u.work_name)}${pu().close}</a>${u.place_qid ? `${pu().dot}<a href="https://www.wikidata.org/wiki/${esc(u.place_qid)}" target="_blank" rel="noopener">Wikidata${pu().open}${esc(u.name)}${pu().close}</a>` : ""}</p>`
       : `<p class="notice">${esc(t("us_note"))}</p>`}
     ${u.here ? `<p><b>${u.here}</b> ${esc(t("us_here"))}</p>` : ""}
     ${u.mine ? `<p class="muted">${esc(t("us_mine"))}</p>`
@@ -227,15 +232,15 @@ export function renderSpot() {
       ${lang === "en" ? `<div class="muted">${esc(s.name_ja)}</div>` : s.name_en ? `<div class="muted">${esc(s.name_en)}</div>` : ""}
     </div>
     ${s.image ? `<figure class="photo"><img src="${esc(safeUrl(s.image.thumb))}" alt="${esc(nameOf(s))}" loading="lazy" referrerpolicy="no-referrer"/>
-      <figcaption>${esc(t("photo"))}：<a href="${esc(safeUrl(s.image.page))}" target="_blank" rel="noopener">${esc(s.image.artist)}</a>（${s.image.licenseUrl ? `<a href="${esc(safeUrl(s.image.licenseUrl))}" target="_blank" rel="noopener">${esc(s.image.license)}</a>` : esc(s.image.license)}）Wikimedia Commons</figcaption></figure>` : ""}
+      <figcaption>${esc(t("photo"))}${pu().colon}<a href="${esc(safeUrl(s.image.page))}" target="_blank" rel="noopener">${esc(s.image.artist)}</a>${pu().open}${s.image.licenseUrl ? `<a href="${esc(safeUrl(s.image.licenseUrl))}" target="_blank" rel="noopener">${esc(s.image.license)}</a>` : esc(s.image.license)}${pu().close}${lang === "en" ? " " : ""}Wikimedia Commons</figcaption></figure>` : ""}
     </div>
     ${isHidden ? `<p class="notice">${esc(t("hiddenText"))}</p>` : text ? `<p class="text">${esc(text)}</p><p class="how">${esc(t("howMade"))}</p>` : `<p class="muted">${esc(t("noText"))}</p>`}
-    ${wpText ? `<blockquote class="wp"><p>${esc(wpText)}</p><footer>${esc(t("wpFrom"))} <a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a>（<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ja" target="_blank" rel="noopener">CC BY-SA 4.0</a>）</footer></blockquote>` : ""}
+    ${wpText ? `<blockquote class="wp"><p>${esc(wpText)}</p><footer>${esc(t("wpFrom"))} <a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a>${pu().open}<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.${lang}" target="_blank" rel="noopener">CC BY-SA 4.0</a>${pu().close}</footer></blockquote>` : ""}
     ${s.website || s.hours || s.fee ? `<dl class="info">
       ${s.website ? `<dt>${esc(t("website"))}</dt><dd><a href="${esc(safeUrl(s.website))}" target="_blank" rel="noopener">${esc(s.website.replace(/^https?:\/\//, "").replace(/\/$/, "").slice(0, 40))}</a></dd>` : ""}
       ${s.hours ? `<dt>${esc(t("hours"))}</dt><dd>${esc(hoursText(s.hours))}</dd>` : ""}
       ${s.fee ? `<dt>${esc(t("fee"))}</dt><dd>${esc(t(s.fee === "yes" ? "feeYes" : "feeNo"))}</dd>` : ""}
-      </dl>${s.hours || s.fee ? `<p class="how">${esc(t("osmInfoNote"))}${s.checked ? `（${esc(t("checkedOn"))} ${esc(s.checked)}）` : ""}</p>` : ""}` : ""}
+      </dl>${s.hours || s.fee ? `<p class="how">${esc(t("osmInfoNote"))}${s.checked ? `${pu().open}${esc(t("checkedOn"))} ${esc(s.checked)}${pu().close}` : ""}</p>` : ""}` : ""}
     <p class="near"><a href="${esc(foodLink(s.lat, s.lon))}" target="_blank" rel="noopener">🍴 ${esc(t("findFood"))}</a></p>
     <div class="actions">
       ${stamped ? `<button class="btn" id="btn-checkin" type="button" disabled>✅ ${esc(t("stampDone"))}</button>` : `<button class="btn primary" id="btn-checkin" type="button">🔴 ${esc(t("checkin"))}</button>`}
@@ -247,7 +252,7 @@ export function renderSpot() {
       <dt>${esc(t(`prop_${f.prop}` as Key))}</dt><dd>${esc(factLabel(f) ?? "")}${f.url
         ? ` <a class="ref-link" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(t(/^https:\/\/www\.wikidata\.org\//.test(f.url) ? "wikidataSource" : "officialSource"))}</a>`
         : f.ref ? ` <span class="ref" title="${esc(t("refMark"))}">✓</span>` : ""}</dd>`).join("")}</dl></details>` : ""}
-    <p class="sources">${esc(t("sources"))}：<a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a> ・ <a href="${esc(s.wikidata)}" target="_blank" rel="noopener">Wikidata</a></p>
+    <p class="sources">${esc(t("sources"))}${pu().colon}<a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a>${pu().dot}<a href="${esc(s.wikidata)}" target="_blank" rel="noopener">Wikidata</a></p>
     ${devLocButton()}`;
   $("#btn-checkin").addEventListener("click", () => doCheckin(s.id));
   // スタンプを押した瞬間は、携帯を短くふるわせる

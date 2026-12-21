@@ -99,6 +99,25 @@ export function mergeNearby<T extends { id: string; distanceM: number }>(have: T
  * ① の「地名・駅・名所で探す」の候補。最初はめぐりの名所3件と地名4件（hits）、「もっと見る」で全部（all）。
  * best＝候補を選ばずにルートを作るときの1件：名前がぴったり合うもの → 地名の1番目 → めぐりの名所の1番目
  */
+/** 駅の名前の比べ方：大文字・小文字、全角・半角、かっこの中（路線の名前）、「駅」「Station」、空白は見ない */
+const stationKey = (s: string) =>
+  s.normalize("NFKC").toLowerCase().replace(/\(.*?\)/g, "").replace(/駅|station/g, "").replace(/[\s\-・'’]/g, "");
+
+/**
+ * 出発に使える駅（meta.json の starts）のうち、書いた言葉と名前が合うもの。日本語・英語のどちらで書いても合う。
+ * 地名の検索（OpenStreetMap）では、英語の「Kyoto Station」で同じ名前のバス停が先に出るため、駅をいちばん上に出すのに使う
+ */
+export function matchStarts(starts: api.Meta["starts"], q: string, lang: "ja" | "en") {
+  const k = stationKey(q);
+  if (!k) return [];
+  return starts
+    .filter((s) => stationKey(s.ja) === k || stationKey(s.en) === k)
+    .map((s) => ({
+      name: lang === "en" ? s.en : s.ja, detail: lang === "en" ? `Station · ${s.group_en}` : `駅・${s.group_ja}`,
+      lat: s.lat, lon: s.lon, icon: "🚉", bi: { ja: s.ja, en: s.en } as api.Bilingual,
+    }));
+}
+
 export function composeHits<T extends { name: string }>(mine: T[], geo: T[], q: string) {
   const all = [...mine, ...geo];
   const hits = [...mine.slice(0, 3), ...geo.slice(0, 4)];

@@ -31,3 +31,13 @@ test("名前が無いときは、表示の最初の部分を名前にする。�
   assert.equal(x.name, "テスト町");
   assert.equal(x.detail, "");
 });
+
+test("英語の画面向けの説明は、種類を英語にする（住所はそのまま）", () => {
+  const [bus, none] = shapeGeo([
+    { display_name: "京都駅前, 塩小路通, 下京区, 京都市, 京都府, 600-8216, 日本", name: "京都駅前", lat: "34.98", lon: "135.75", category: "highway", type: "bus_stop" },
+    { display_name: "テスト町, 日本", lat: "35", lon: "135" },
+  ]);
+  assert.equal(bus.detail, "バス停・塩小路通, 下京区, 京都市, 京都府");
+  assert.equal(bus.detail_en, "Bus stop · 塩小路通, 下京区, 京都市, 京都府");
+  assert.equal(none.detail_en, "");
+});
